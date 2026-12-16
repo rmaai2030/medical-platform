@@ -127,19 +127,35 @@ const SAMPLE_VALUES: Record<string, [string, string, string, string][]> = {
 };
 
 export async function makeSampleReport(patientName: string, labName: string, tests: string[]): Promise<Blob> {
-  const rows = tests.flatMap((t) => SAMPLE_VALUES[t] ?? []);
+  return renderReport(patientName, labName, tests.flatMap((t) => SAMPLE_VALUES[t] ?? []), new Date());
+}
+
+/** The "original report" image of a seeded result, drawn from its rows (demo only). */
+export async function reportFromRows(patientName: string, labName: string, rows: ResultRow[], when: number): Promise<Blob> {
+  return renderReport(patientName, labName, rows.map((r) => [r.test, r.value, r.unit, r.range]), new Date(when));
+}
+
+async function fontsReady() {
+  try {
+    await document.fonts.ready;
+  } catch {
+    /* fonts optional */
+  }
+}
+
+const font = (size: number, bold = false) => `${bold ? '700 ' : ''}${size}px 'Cairo Variable', Cairo, Arial, sans-serif`;
+
+const toBlob = (c: HTMLCanvasElement, type = 'image/png') =>
+  new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('canvas'))), type, 0.85));
+
+async function renderReport(patientName: string, labName: string, rows: string[][], d: Date): Promise<Blob> {
   const W = 1000;
   const H = 360 + rows.length * 46;
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
   const g = c.getContext('2d')!;
-  try {
-    await document.fonts.ready;
-  } catch {
-    /* fonts optional */
-  }
-  const font = (size: number, bold = false) => `${bold ? '700 ' : ''}${size}px 'Cairo Variable', Cairo, Arial, sans-serif`;
+  await fontsReady();
   g.fillStyle = '#fff';
   g.fillRect(0, 0, W, H);
   g.fillStyle = '#0e7c86';
@@ -160,7 +176,6 @@ export async function makeSampleReport(patientName: string, labName: string, tes
   g.font = font(24, true);
   g.fillText(`اسم المريض: ${patientName}`, W - 40, 150);
   g.font = font(20);
-  const d = new Date();
   g.fillText(`التاريخ: ${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`, W - 40, 190);
   g.fillStyle = '#9b2c20';
   g.fillText('تقرير تجريبي – كل البيانات وهمية', 360, 190);
@@ -187,5 +202,67 @@ export async function makeSampleReport(patientName: string, labName: string, tes
   g.fillStyle = '#5b6b6c';
   g.font = font(16);
   g.fillText('Results must be interpreted by the treating physician.', 40, H - 24);
-  return await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('canvas'))), 'image/png'));
+  return toBlob(c);
+}
+
+/**
+ * An ILLUSTRATIVE scan picture for the demo: a drawn ultrasound-style fan with
+ * noise, clearly labelled as not a real medical image.
+ */
+export async function makeScanPlaceholder(patientName: string, view: string, seed: number, when: number): Promise<Blob> {
+  const W = 900;
+  const H = 680;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  await fontsReady();
+  let x = seed || 1;
+  const rnd = () => ((x = (x * 16807) % 2147483647) / 2147483647);
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, W, H);
+  const cx = W / 2;
+  const top = 70;
+  const R = 560;
+  const a0 = Math.PI / 2 - 0.62;
+  const a1 = Math.PI / 2 + 0.62;
+  g.save();
+  g.beginPath();
+  g.moveTo(cx, top);
+  g.arc(cx, top, R, a0, a1);
+  g.closePath();
+  g.clip();
+  const grad = g.createRadialGradient(cx, top, 20, cx, top, R);
+  grad.addColorStop(0, '#5a5a5a');
+  grad.addColorStop(0.5, '#3a3a3a');
+  grad.addColorStop(1, '#151515');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 9000; i++) {
+    const v = Math.floor(rnd() * 140);
+    g.fillStyle = `rgba(${v},${v},${v},0.55)`;
+    g.fillRect(rnd() * W, top + rnd() * R, 2 + rnd() * 3, 1 + rnd() * 2);
+  }
+  for (let k = 0; k < 2; k++) {
+    g.fillStyle = 'rgba(8,8,8,0.75)';
+    g.beginPath();
+    g.ellipse(cx - 120 + k * 240 + rnd() * 40, 330 + rnd() * 80, 70 + rnd() * 40, 45 + rnd() * 25, rnd(), 0, Math.PI * 2);
+    g.fill();
+  }
+  g.restore();
+  g.fillStyle = '#d9d9d9';
+  g.font = font(18);
+  g.direction = 'ltr';
+  g.textAlign = 'left';
+  g.fillText(view, 24, 36);
+  const d = new Date(when);
+  g.fillText(`${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`, 24, 62);
+  g.direction = 'rtl';
+  g.textAlign = 'right';
+  g.fillText(patientName, W - 24, 36);
+  g.fillStyle = '#ffd84a';
+  g.font = font(20, true);
+  g.textAlign = 'center';
+  g.fillText('صورة توضيحية وهمية – ليست صورة طبية حقيقية', W / 2, H - 22);
+  return toBlob(c, 'image/jpeg');
 }

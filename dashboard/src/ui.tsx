@@ -38,7 +38,7 @@ export const fmtDate = (ts: number) => {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 };
 export const fmtDayTime = (ts: number) => `${fmtDay(ts)} · ${fmtTime(ts)}`;
-export const money = (n: number) => `${n.toLocaleString('ar-EG')} ج.م`;
+export const money = (n: number) => `${n.toLocaleString('en-US')} ج.م`;
 
 // ------------------------------------------------------------ components
 
@@ -145,6 +145,47 @@ export function Info({ label, children }: { label: string; children: ReactNode }
       <span className="mute" style={{ minWidth: 110 }}>{label}</span>
       <span style={{ flex: 1 }}>{children}</span>
     </div>
+  );
+}
+
+/** Thumbnails that open full size, with previous/next between them. */
+export function Gallery({ images, label }: { images: string[]; label: string }) {
+  const [open, setOpen] = useState<number | null>(null);
+  useEffect(() => {
+    if (open === null) return;
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft') setOpen((i) => (i === null ? i : Math.min(images.length - 1, i + 1)));
+      if (e.key === 'ArrowRight') setOpen((i) => (i === null ? i : Math.max(0, i - 1)));
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [open, images.length]);
+  if (!images.length) return null;
+  return (
+    <>
+      <div className="row">
+        {images.map((src, i) => (
+          <button key={i} className="thumb-btn" onClick={() => setOpen(i)} aria-label={`تكبير ${label} ${i + 1}`}>
+            <img src={src} className="thumb" alt={`${label} ${i + 1}`} />
+          </button>
+        ))}
+      </div>
+      {open !== null && (
+        <div className="backdrop viewer" onClick={() => setOpen(null)}>
+          <div className="viewer-box" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={label}>
+            <div className="spread">
+              <b>{label} {open + 1} من {images.length}</b>
+              <div className="row">
+                <button className="btn sm" disabled={open === 0} onClick={() => setOpen(open - 1)}>السابقة</button>
+                <button className="btn sm" disabled={open === images.length - 1} onClick={() => setOpen(open + 1)}>التالية</button>
+                <button className="btn sm" onClick={() => setOpen(null)} aria-label="إغلاق">✕</button>
+              </div>
+            </div>
+            <img src={images[open]} alt={`${label} ${open + 1}`} className="viewer-img" />
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 

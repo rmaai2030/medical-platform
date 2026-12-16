@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { DURATIONS, FREQUENCIES, LAB_TESTS, RADIOLOGY_TESTS } from './seed';
-import type { Drug, Order, Patient, RxItem } from './types';
+import type { Drug, Order, Patient, Prescription, RxItem } from './types';
 import { RX_STATUS } from './types';
 import type { Page } from './App';
-import { Bars, Chip, Empty, Info, Kpi, Modal, OrderChip, RxChip, fmtDate, fmtDay, fmtDayTime, fmtTime, guarded, toast, useStore } from './ui';
+import { Bars, Chip, Empty, Gallery, Info, Kpi, Modal, OrderChip, RxChip, fmtDate, fmtDay, fmtDayTime, fmtTime, guarded, money, toast, useStore } from './ui';
 
 const APPT_LABEL = { booked: 'محجوز', arrived: 'وصل العيادة', done: 'تم الكشف', cancelled: 'ملغي', no_show: 'لم يحضر' } as const;
 const APPT_TONE = { booked: 'info', arrived: 'warn', done: 'good', cancelled: 'bad', no_show: 'neutral' } as const;
@@ -12,6 +12,7 @@ export function doctorPages(): Page[] {
   return [
     { id: 'today', label: 'مواعيد اليوم', icon: 'calendar', render: () => <Today /> },
     { id: 'patients', label: 'المرضى', icon: 'users', render: () => <Patients /> },
+    { id: 'schedule', label: 'مواعيد العيادة', icon: 'clock', render: () => <Schedule /> },
     { id: 'rx', label: 'الروشتات', icon: 'rx', render: () => <Prescriptions /> },
     { id: 'orders', label: 'التحاليل والأشعة', icon: 'flask', render: () => <MyOrders /> },
     { id: 'reports', label: 'التقارير', icon: 'chart', render: () => <Reports /> },
@@ -256,7 +257,7 @@ export function ResultView({ o }: { o: Order }) {
         </div>
       )}
       {o.report && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{o.report}</p>}
-      {o.images.length > 0 && <div className="row">{o.images.map((src, i) => <img key={i} src={src} className="thumb" alt={`صورة مرفقة ${i + 1}`} />)}</div>}
+      <Gallery images={o.images} label={o.type === 'lab' ? 'التقرير الأصلي' : 'صورة الأشعة'} />
       {o.aiAssisted && <span className="small mute">القيم استُخرجت بالذكاء الاصطناعي وراجعها {o.reviewedBy}.</span>}
     </div>
   );
@@ -264,19 +265,195 @@ export function ResultView({ o }: { o: Order }) {
 
 export function Timeline({ patientId }: { patientId: string }) {
   const store = useStore();
+  const [open, setOpen] = useState<{ kind: 'visit' | 'rx' | 'lab' | 'radiology'; ref: string; title: string } | null>(null);
   const items = store.timeline(patientId);
   if (!items.length) return <p className="mute">لا يوجد سجل بعد.</p>;
   const kind = { visit: 'زيارة', rx: 'روشتة', lab: 'تحاليل', radiology: 'أشعة' } as const;
   return (
-    <div className="tl">
-      {items.map((e) => (
-        <div className="e" key={e.kind + e.ref}>
-          <div><Chip tone="info">{kind[e.kind]}</Chip> <b>{e.title}</b></div>
-          <div className="small">{e.detail}</div>
-          <div className="small mute">{fmtDate(e.at)}</div>
-        </div>
-      ))}
+    <>
+      <p className="small mute" style={{ margin: 0 }}>اضغط على أي سطر لعرض تفاصيله وصوره.</p>
+      <div className="tl">
+        {items.map((e) => (
+          <div className="e" key={e.kind + e.ref}>
+            <button className="tl-btn" onClick={() => setOpen(e)}>
+              <div><Chip tone="info">{kind[e.kind]}</Chip> <b>{e.title}</b></div>
+              <div className="small">{e.detail}</div>
+              <div className="small mute">{fmtDate(e.at)}</div>
+            </button>
+          </div>
+        ))}
+      </div>
+      {open && (
+        <Modal title={`${kind[open.kind]}: ${open.title}`} onClose={() => setOpen(null)}>
+          <RecordDetail kind={open.kind} refId={open.ref} />
+        </Modal>
+      )}
+    </>
+  );
+}
+
+/** One entry of the medical record, in full: visit, prescription, lab or radiology. */
+function RecordDetail({ kind, refId }: { kind: 'visit' | 'rx' | 'lab' | 'radiology'; refId: string }) {
+  const store = useStore();
+  if (kind === 'rx') return <RxDetail rx={store.rx(refId)!} />;
+  if (kind === 'lab' || kind === 'radiology') {
+    const o = store.order(refId)!;
+    return o.status === 'ready' ? <ResultView o={o} /> : <p>النتيجة لم تصدر بعد. الحالة: <OrderChip s={o.status} /></p>;
+  }
+  const e = store.state.encounters.find((x) => x.id === refId)!;
+  const rx = e.rxId ? store.rx(e.rxId) : undefined;
+  return (
+    <div className="stack">
+      <div className="stack" style={{ gap: 4 }}>
+        <Info label="التاريخ">{fmtDayTime(e.at)}</Info>
+        <Info label="الطبيب">{store.doctor(e.doctorId).name} · {store.doctor(e.doctorId).specialty}</Info>
+        <Info label="الشكوى">{e.complaint || '—'}</Info>
+        <Info label="التشخيص"><b>{e.diagnosis}</b></Info>
+        {e.notes && <Info label="ملاحظات">{e.notes}</Info>}
+      </div>
+      {rx && <><h3>الروشتة</h3><RxDetail rx={rx} /></>}
+      {e.orderIds.map((id) => {
+        const o = store.order(id)!;
+        return (
+          <div key={id} className="card stack">
+            {o.status === 'ready' ? <ResultView o={o} /> : <div className="spread"><b>{o.tests.join('، ')}</b><OrderChip s={o.status} /></div>}
+          </div>
+        );
+      })}
     </div>
+  );
+}
+
+function RxDetail({ rx }: { rx: Prescription }) {
+  const store = useStore();
+  return (
+    <div className="stack">
+      <div className="spread"><span className="code">{rx.code}</span><RxChip s={rx.status} /></div>
+      <div className="scroll">
+        <table>
+          <thead><tr><th>الدواء</th><th>الجرعة</th><th>صُرف</th></tr></thead>
+          <tbody>
+            {rx.items.map((i, k) => (
+              <tr key={k}>
+                <td><b className="ltr">{i.name}</b>{i.manual && <> <Chip tone="warn">يدوي</Chip></>}{!i.substitution && <> <Chip tone="warn">بدون بديل</Chip></>}</td>
+                <td className="small">{i.dose} · {i.frequency} · {i.duration}{i.instructions ? ` · ${i.instructions}` : ''}</td>
+                <td>{i.dispensed} من {i.qty}{i.dispensedAs && <div className="small mute ltr">صُرف بديل: {i.dispensedAs}</div>}{i.unavailable && i.dispensed < i.qty && <div><Chip tone="bad">لم يتوفر</Chip></div>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {rx.notes && <Info label="ملاحظات">{rx.notes}</Info>}
+      {rx.events.map((ev, k) => <div key={k} className="small"><b>{ev.summary}</b> <span className="mute">· {store.facility(ev.facilityId).name} · {fmtDayTime(ev.at)}</span></div>)}
+    </div>
+  );
+}
+
+// --------------------------------------------------------------- schedule
+
+const WEEK = [6, 0, 1, 2, 3, 4, 5]; // Saturday first, as Egyptian clinics count the week
+const DAY_NAME = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+function Schedule() {
+  const store = useStore();
+  const doctorId = useDoctorId();
+  const d = store.doctor(doctorId);
+  const [start, setStart] = useState(d.startHour);
+  const [end, setEnd] = useState(d.endHour);
+  const [slot, setSlot] = useState(d.slotMinutes);
+  const [fee, setFee] = useState(d.fee);
+  const [off, setOff] = useState<number[]>(d.offDays);
+  const now = new Date();
+  const days = Array.from({ length: 14 }, (_, i) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + i).getTime());
+  const [pick, setPick] = useState(days.find((x) => store.isWorkingDay(doctorId, x)) ?? days[0]);
+  const [closing, setClosing] = useState<number | null>(null);
+  const dirty = start !== d.startHour || end !== d.endHour || slot !== d.slotMinutes || fee !== d.fee || off.join() !== d.offDays.join();
+
+  const save = () => guarded(() => store.updateSchedule(doctorId, { startHour: start, endHour: end, slotMinutes: slot, fee, offDays: off }), 'تم حفظ المواعيد، وظهرت للمرضى في الحجز');
+  const hours = Array.from({ length: 25 }, (_, h) => h);
+  const hourLabel = (h: number) => (h === 24 ? '12:00 منتصف الليل' : fmtTime(new Date(2000, 0, 1, h).getTime()));
+
+  const allSlots = (day: number) => {
+    const base = new Date(day);
+    const out: number[] = [];
+    for (let m = d.startHour * 60; m + d.slotMinutes <= d.endHour * 60; m += d.slotMinutes) out.push(new Date(base.getFullYear(), base.getMonth(), base.getDate(), 0, m).getTime());
+    return out;
+  };
+  const booked = (day: number) => store.appointmentsOn(doctorId, day).filter((a) => a.status === 'booked' || a.status === 'arrived');
+  const free = new Set(store.freeSlots(doctorId, pick));
+
+  const toggle = (day: number) => {
+    if (!d.daysOff.includes(day) && booked(day).length) setClosing(day);
+    else {
+      store.toggleDayOff(doctorId, day);
+      toast(d.daysOff.includes(day) ? 'تم إغلاق اليوم' : 'تم فتح اليوم');
+    }
+  };
+
+  return (
+    <>
+      <h1>مواعيد العيادة</h1>
+      <p className="mute" style={{ margin: 0 }}>اللي تحفظه هنا هو اللي يظهر للمريض وهو بيحجز. الحجوزات الموجودة لا تتغير.</p>
+      <div className="grid g2">
+        <div className="card stack">
+          <h3>أيام العمل</h3>
+          <div className="row">
+            {WEEK.map((w) => (
+              <label key={w} className="check"><input type="checkbox" checked={!off.includes(w)} onChange={(e) => setOff(e.target.checked ? off.filter((x) => x !== w) : [...off, w])} />{DAY_NAME[w]}</label>
+            ))}
+          </div>
+          <div className="grid g3">
+            <label className="f">من<select value={start} onChange={(e) => setStart(Number(e.target.value))}>{hours.slice(0, 24).map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}</select></label>
+            <label className="f">إلى<select value={end} onChange={(e) => setEnd(Number(e.target.value))}>{hours.slice(1).map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}</select></label>
+            <label className="f">مدة الكشف<select value={slot} onChange={(e) => setSlot(Number(e.target.value))}>{[10, 15, 20, 30, 45, 60].map((m) => <option key={m} value={m}>{m} دقيقة</option>)}</select></label>
+          </div>
+          <label className="f">سعر الكشف (يُدفع في العيادة)<input type="number" min={0} step={10} value={fee} onChange={(e) => setFee(Math.max(0, Number(e.target.value) || 0))} style={{ maxWidth: 200 }} /></label>
+          <p className="small mute" style={{ margin: 0 }}>
+            {end > start ? `${Math.floor(((end - start) * 60) / slot)} موعد في اليوم` : 'ساعة النهاية لازم تكون بعد البداية'} · السعر الحالي {money(d.fee)}
+          </p>
+          <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={!dirty} onClick={save}>حفظ المواعيد</button>
+        </div>
+        <div className="card stack">
+          <div className="spread"><h3>كما يراها المريض: {fmtDay(pick)}</h3><Chip tone="info">{free.size} موعد متاح</Chip></div>
+          {!store.isWorkingDay(doctorId, pick) ? <div className="alert warn">العيادة مغلقة في هذا اليوم، ولا يظهر للمريض أي موعد.</div> : (
+            <div className="slots">
+              {allSlots(pick).map((t) => <span key={t} className={`slot ${free.has(t) ? '' : 'taken'}`}>{fmtTime(t)}</span>)}
+            </div>
+          )}
+          <p className="small mute" style={{ margin: 0 }}>المشطوب: محجوز أو فات وقته.</p>
+        </div>
+      </div>
+      <div className="card stack">
+        <h3>الأيام القادمة</h3>
+        <p className="small mute" style={{ margin: 0 }}>اضغط على اليوم لمعاينته. "إغلاق اليوم" لإجازة أو ظرف طارئ.</p>
+        <div className="days">
+          {days.map((day) => {
+            const weeklyOff = d.offDays.includes(new Date(day).getDay());
+            const closed = d.daysOff.includes(day);
+            const n = booked(day).length;
+            return (
+              <div key={day} className={`day ${weeklyOff || closed ? 'off' : ''}`} style={{ outline: day === pick ? '2px solid var(--brand)' : undefined }}>
+                <button className="tl-btn" onClick={() => setPick(day)}>
+                  <b>{fmtDay(day)}</b>
+                  <div className="small">{weeklyOff ? 'إجازة أسبوعية' : closed ? 'مغلق' : `${store.freeSlots(doctorId, day).length} متاح · ${n} محجوز`}</div>
+                </button>
+                {!weeklyOff && <button className="btn sm" style={{ marginTop: 6 }} onClick={() => toggle(day)}>{closed ? 'فتح اليوم' : 'إغلاق اليوم'}</button>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {closing !== null && (
+        <Modal title={`إغلاق ${fmtDay(closing)}`} onClose={() => setClosing(null)}>
+          <div className="alert warn">فيه {booked(closing).length} مريض حاجز في اليوم ده. لو قفلته هتتلغي حجوزاتهم، ويوصلهم إشعار عشان يحجزوا يوم تاني.</div>
+          <ul style={{ margin: 0 }}>{booked(closing).map((a) => <li key={a.id}>{store.patient(a.patientId).name} · {fmtTime(a.start)}</li>)}</ul>
+          <div className="row">
+            <button className="btn danger" onClick={() => { const n = store.toggleDayOff(doctorId, closing); setClosing(null); toast(`تم إغلاق اليوم وإلغاء ${n} حجز (محاكاة إشعار المرضى)`); }}>إغلاق اليوم وإلغاء الحجوزات</button>
+            <button className="btn" onClick={() => setClosing(null)}>رجوع</button>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { adminPages } from './admin';
 import { doctorPages } from './doctor';
 import { centerPages } from './lab';
+import { patientPages } from './patient';
 import { pharmacyPages } from './pharmacy';
 import type { Store } from './store';
 import type { Role } from './types';
@@ -21,6 +22,7 @@ const PATIENT_APP_URL = 'https://claude.ai/artifact/37yiJaq2ZWtJAaTgMf4Ygm';
 
 function pagesFor(role: Role): Page[] {
   switch (role) {
+    case 'patient': return patientPages();
     case 'doctor': return doctorPages();
     case 'pharmacy': return pharmacyPages();
     case 'lab': return centerPages('lab');
@@ -42,6 +44,7 @@ export default function App() {
 // ------------------------------------------------------------------ login
 
 const ROLE_INFO: Record<Role, { icon: IconName; text: string }> = {
+  patient: { icon: 'phone', text: 'تجربة الحجز كمريض على نفس البيانات: المواعيد المتاحة والمحجوزة وأقرب موعد' },
   doctor: { icon: 'steth', text: 'مواعيد اليوم، الكشف، الروشتة الذكية، طلب التحاليل والأشعة' },
   pharmacy: { icon: 'rx', text: 'فتح الروشتة بالرقم أو الـ QR، الصرف الكامل أو الجزئي، البدائل، المخزون' },
   lab: { icon: 'flask', text: 'استلام الطلبات، مراحل العينة، قراءة صورة النتيجة بالذكاء الاصطناعي' },
@@ -73,7 +76,7 @@ function Login() {
           <button className="acc" key={a.id} onClick={() => store.login(a.id)}>
             <span className="ic"><Icon name={ROLE_INFO[a.role].icon} size={26} /></span>
             <span style={{ flex: 1 }}>
-              <b style={{ fontSize: 17 }}>{a.name}</b> <span className="chip info">{ROLE_LABEL[a.role]}</span>
+              <b style={{ fontSize: 17 }}>{a.name}</b> <span className="chip info">{a.role === 'patient' ? 'مريض (تجربة الحجز)' : ROLE_LABEL[a.role]}</span>
               <div className="small mute">{ROLE_INFO[a.role].text}</div>
             </span>
           </button>
@@ -166,7 +169,7 @@ function Shell() {
 
 // ------------------------------------------------------------------ icons
 
-export type IconName = 'calendar' | 'users' | 'rx' | 'flask' | 'chart' | 'list' | 'box' | 'shield' | 'card' | 'msg' | 'log' | 'steth' | 'scan' | 'phone' | 'cross';
+export type IconName = 'calendar' | 'users' | 'rx' | 'flask' | 'chart' | 'list' | 'box' | 'shield' | 'card' | 'msg' | 'log' | 'steth' | 'scan' | 'phone' | 'cross' | 'clock';
 
 const PATHS: Record<IconName, string> = {
   calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
@@ -184,6 +187,7 @@ const PATHS: Record<IconName, string> = {
   scan: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 12h8M12 8v8',
   phone: 'M7 2h10v20H7zM11 18h2',
   cross: 'M9 3h6v6h6v6h-6v6H9v-6H3V9h6z',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
 };
 
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {

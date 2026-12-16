@@ -68,7 +68,7 @@ export function seedState(now = Date.now(), code: (prefix: string) => string): S
   const at = (days: number, hour = 0, minute = 0) => today + days * DAY + hour * 3_600_000 + minute * 60_000;
 
   const s: State = {
-    version: 1,
+    version: 3,
     seq: 100,
     accounts: [
       { id: 'acc-doc1', phone: '+201000000010', role: 'doctor', name: 'د. سامح عبد الرحمن', doctorId: 'doc-1' },
@@ -77,6 +77,7 @@ export function seedState(now = Date.now(), code: (prefix: string) => string): S
       { id: 'acc-lab1', phone: '+201000000030', role: 'lab', name: 'معمل النور للتحاليل', facilityId: 'lab-1' },
       { id: 'acc-rad1', phone: '+201000000040', role: 'radiology', name: 'مركز الدلتا للأشعة', facilityId: 'rad-1' },
       { id: 'acc-admin', phone: '+201000000090', role: 'admin', name: 'إدارة المنصة' },
+      { id: 'acc-pat1', phone: '+201000000001', role: 'patient', name: 'أحمد محمود عبد الله', patientId: 'pat-1' },
     ],
     patients: [
       {
@@ -103,9 +104,9 @@ export function seedState(now = Date.now(), code: (prefix: string) => string): S
       },
     ],
     doctors: [
-      { id: 'doc-1', name: 'د. سامح عبد الرحمن', specialty: 'باطنة', governorate: 'الدقهلية', city: 'المنصورة', clinic: 'عيادة النيل الطبية', address: 'شارع الجمهورية', fee: 300, slotMinutes: 20, startHour: 17, endHour: 21, offDays: [5] },
-      { id: 'doc-2', name: 'د. هالة فوزي', specialty: 'أطفال وحديثي الولادة', governorate: 'الدقهلية', city: 'المنصورة', clinic: 'عيادة براعم', address: 'شارع الترعة', fee: 250, slotMinutes: 20, startHour: 16, endHour: 20, offDays: [5] },
-      { id: 'doc-3', name: 'د. كريم الشناوي', specialty: 'قلب وأوعية دموية', governorate: 'الغربية', city: 'طنطا', clinic: 'مركز القلب', address: 'شارع البحر', fee: 400, slotMinutes: 30, startHour: 18, endHour: 22, offDays: [5] },
+      { id: 'doc-1', name: 'د. سامح عبد الرحمن', specialty: 'باطنة', governorate: 'الدقهلية', city: 'المنصورة', clinic: 'عيادة النيل الطبية', address: 'شارع الجمهورية', fee: 300, slotMinutes: 20, startHour: 17, endHour: 21, offDays: [5], daysOff: [] },
+      { id: 'doc-2', name: 'د. هالة فوزي', specialty: 'أطفال وحديثي الولادة', governorate: 'الدقهلية', city: 'المنصورة', clinic: 'عيادة براعم', address: 'شارع الترعة', fee: 250, slotMinutes: 20, startHour: 16, endHour: 20, offDays: [5], daysOff: [] },
+      { id: 'doc-3', name: 'د. كريم الشناوي', specialty: 'قلب وأوعية دموية', governorate: 'الغربية', city: 'طنطا', clinic: 'مركز القلب', address: 'شارع البحر', fee: 400, slotMinutes: 30, startHour: 18, endHour: 22, offDays: [5], daysOff: [] },
     ],
     facilities: [
       { id: 'ph-1', name: 'صيدلية الشفاء', type: 'pharmacy', governorate: 'الدقهلية', city: 'المنصورة', address: 'شارع الجيش' },
@@ -165,7 +166,7 @@ export function seedState(now = Date.now(), code: (prefix: string) => string): S
   });
   s.orders.push({
     id: 'ord-1', code: code('LB'), type: 'lab', patientId: 'pat-1', doctorId: 'doc-1', facilityId: 'lab-1', tests: ['صورة دم كاملة CBC', 'سكر تراكمي HbA1c'],
-    createdAt: past, status: 'ready', resultAt: past + DAY, images: [], reviewedBy: 'معمل النور للتحاليل',
+    createdAt: past, status: 'ready', resultAt: past + DAY, images: [], demoImages: true, reviewedBy: 'معمل النور للتحاليل',
     rows: [
       { test: 'Hemoglobin', value: '13.9', unit: 'g/dL', range: '13.5 – 17.5', flag: 'normal' },
       { test: 'WBC', value: '7.2', unit: '10³/µL', range: '4.0 – 11.0', flag: 'normal' },
@@ -204,6 +205,13 @@ export function seedState(now = Date.now(), code: (prefix: string) => string): S
 
   // Radiology: a chest X-ray for Ahmed waiting, and one scheduled scan booked directly by a patient.
   s.orders.push({ id: 'ord-4', code: code('RD'), type: 'radiology', patientId: 'pat-1', doctorId: 'doc-1', facilityId: 'rad-1', tests: ['أشعة عادية على الصدر'], createdAt: at(-2, 19), status: 'fresh', images: [] });
+  const us = at(-20, 11);
+  s.orders.push({
+    id: 'ord-6', code: code('RD'), type: 'radiology', patientId: 'pat-1', doctorId: 'doc-1', facilityId: 'rad-1', tests: ['سونار على البطن والحوض'],
+    createdAt: past, status: 'ready', scheduledAt: us, resultAt: us + 3_600_000, images: [], demoImages: true, reviewedBy: 'مركز الدلتا للأشعة',
+    report: 'الكبد: حجم طبيعي مع زيادة بسيطة في الصدى (دهون درجة أولى).\nالمرارة: لا حصوات.\nالكليتان: حجم طبيعي، لا حصوات ولا ارتجاع.\nالطحال والبنكرياس: طبيعيان.\nالانطباع: كبد دهني درجة أولى. يُنصح بالمتابعة مع الطبيب المعالج.',
+  });
+  s.encounters[0].orderIds.push('ord-6');
   s.orders.push({ id: 'ord-5', code: code('RD'), type: 'radiology', patientId: 'pat-5', facilityId: 'rad-1', tests: ['سونار على البطن والحوض'], createdAt: at(-1, 10), status: 'scheduled', scheduledAt: at(0, 12), images: [] });
 
   s.audit.push(

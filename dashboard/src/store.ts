@@ -1,13 +1,13 @@
 import { DRUGS, seedState } from './seed';
 import type {
-  Account, Appointment, ApptStatus, DispenseAction, Drug, Encounter, Order, OrderType, Patient, Prescription,
+  Account, Appointment, ApptStatus, DispenseAction, Doctor, Drug, Encounter, Order, OrderType, Patient, Prescription,
   ResultRow, RxItem, State, SubStatus,
 } from './types';
 import { orderFlow, RX_STATUS } from './types';
 
 const DAY = 86_400_000;
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
-const STORAGE_KEY = 'medical-dashboard-demo-v1';
+const STORAGE_KEY = 'medical-dashboard-demo-v3';
 
 /** A rule refused the action. The message is Arabic and safe to show. */
 export class RuleError extends Error {}
@@ -55,7 +55,7 @@ export class Store {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return null;
       const s = JSON.parse(raw) as State;
-      return s.version === 1 ? s : null;
+      return s.version === 3 ? s : null;
     } catch {
       return null;
     }
@@ -168,6 +168,114 @@ export class Store {
     return this.state.appointments
       .filter((a) => a.doctorId === doctorId && a.start >= tomorrow && a.status === 'booked')
       .sort((a, b) => a.start - b.start);
+  }
+
+  // ------------------------------------------------------------ schedule
+
+  /** Changes what patients can book. Existing appointments are kept. */
+  updateSchedule(doctorId: string, patch: Partial<Pick<Doctor, 'startHour' | 'endHour' | 'slotMinutes' | 'offDays' | 'fee'>>) {
+    const d = this.doctor(doctorId);
+    const next = { ...d, ...patch };
+    if (!(next.startHour >= 0 && next.endHour <= 24 && next.startHour < next.endHour)) throw new RuleError('ساعة النهاية لازم تكون بعد ساعة البداية');
+    if (![10, 15, 20, 30, 45, 60].includes(next.slotMinutes)) throw new RuleError('مدة الكشف غير مدعومة');
+    if (next.offDays.length >= 7) throw new RuleError('اختر يوم عمل واحد على الأقل');
+    if (!(next.fee >= 0)) throw new RuleError('سعر الكشف غير صحيح');
+    Object.assign(d, next);
+    this.log('تحديث مواعيد العيادة');
+    this.changed();
+  }
+
+  /**
+   * Closes or reopens one date (a conference, an emergency). Closing cancels that
+   * day's bookings; in production each patient is notified to rebook. Returns how many.
+   */
+  toggleDayOff(doctorId: string, day: number): number {
+    const d = this.doctor(doctorId);
+    const d0 = dayStart(day);
+    let cancelled = 0;
+    if (d.daysOff.includes(d0)) {
+      d.daysOff = d.daysOff.filter((x) => x !== d0);
+      this.log('إعادة فتح يوم في العيادة');
+    } else {
+      d.daysOff = [...d.daysOff, d0];
+      for (const a of this.appointmentsOn(doctorId, d0)) {
+        if (a.status === 'booked') {
+          a.status = 'cancelled';
+          cancelled++;
+        }
+      }
+      this.log(`إغلاق يوم في العيادة${cancelled ? ` وإلغاء ${cancelled} حجز مع إشعار المرضى` : ''}`);
+    }
+    this.changed();
+    return cancelled;
+  }
+
+  isWorkingDay(doctorId: string, day: number) {
+    const d = this.doctor(doctorId);
+    return !d.offDays.includes(new Date(day).getDay()) && !d.daysOff.includes(dayStart(day));
+  }
+
+  /** Free times a patient can book on one day: working hours, not taken, not past, not closed. */
+  freeSlots(doctorId: string, day: number, now = Date.now()): number[] {
+    if (!this.isWorkingDay(doctorId, day)) return [];
+    const d = this.doctor(doctorId);
+    const base = new Date(dayStart(day));
+    const taken = new Set(this.state.appointments.filter((a) => a.doctorId === doctorId && a.status !== 'cancelled').map((a) => a.start));
+    const out: number[] = [];
+    for (let m = d.startHour * 60; m + d.slotMinutes <= d.endHour * 60; m += d.slotMinutes) {
+      const t = new Date(base.getFullYear(), base.getMonth(), base.getDate(), 0, m).getTime();
+      if (t > now && !taken.has(t)) out.push(t);
+    }
+    return out;
+  }
+
+  /** Every slot of a day as the patient sees it: free, or already booked. Past slots are left out. */
+  slotsView(doctorId: string, day: number, now = Date.now()): { at: number; free: boolean }[] {
+    if (!this.isWorkingDay(doctorId, day)) return [];
+    const d = this.doctor(doctorId);
+    const base = new Date(dayStart(day));
+    const free = new Set(this.freeSlots(doctorId, day, now));
+    const out: { at: number; free: boolean }[] = [];
+    for (let m = d.startHour * 60; m + d.slotMinutes <= d.endHour * 60; m += d.slotMinutes) {
+      const t = new Date(base.getFullYear(), base.getMonth(), base.getDate(), 0, m).getTime();
+      if (t > now) out.push({ at: t, free: free.has(t) });
+    }
+    return out;
+  }
+
+  /** The nearest free slot at or after a time, within the next 30 days. */
+  nextFree(doctorId: string, from = Date.now()): number | undefined {
+    for (let i = 0; i < 30; i++) {
+      const day = dayStart(from) + i * DAY;
+      const slot = this.freeSlots(doctorId, day).find((t) => t >= from);
+      if (slot) return slot;
+    }
+    return undefined;
+  }
+
+  /**
+   * A patient books a slot. If someone else took it a moment earlier, or the clinic
+   * closed it, the booking is refused; the screen then offers the nearest free slot.
+   */
+  book(patientId: string, doctorId: string, start: number): Appointment {
+    if (!this.freeSlots(doctorId, start).includes(start)) {
+      throw new RuleError('الموعد ده اتحجز حالاً أو لم يعد متاحاً. اختر موعداً آخر');
+    }
+    const sameDay = this.appointmentsOn(doctorId, start).some((a) => a.patientId === patientId && (a.status === 'booked' || a.status === 'arrived'));
+    if (sameDay) throw new RuleError('عندك حجز بالفعل مع نفس الطبيب في نفس اليوم');
+    const a: Appointment = { id: this.id('apt'), patientId, doctorId, start, status: 'booked' };
+    this.state.appointments.push(a);
+    this.log('حجز موعد', patientId);
+    this.changed();
+    return a;
+  }
+
+  cancelByPatient(appointmentId: string, patientId: string) {
+    const a = this.state.appointments.find((x) => x.id === appointmentId && x.patientId === patientId);
+    if (!a || a.status !== 'booked') throw new RuleError('لا يمكن إلغاء هذا الموعد');
+    a.status = 'cancelled';
+    this.log('إلغاء حجز من المريض', patientId);
+    this.changed();
   }
 
   setAppointmentStatus(id: string, status: ApptStatus) {
@@ -397,6 +505,15 @@ export class Store {
     o.status = 'ready';
     o.resultAt = Date.now();
     this.log(`إصدار تقرير أشعة ${o.code}`, o.patientId);
+    this.changed();
+  }
+
+  /** Demo only: attach the illustrative images drawn for a seeded order. */
+  attachDemoImages(id: string, images: string[]) {
+    const o = this.order(id);
+    if (!o) return;
+    o.images = images;
+    o.demoImages = false;
     this.changed();
   }
 

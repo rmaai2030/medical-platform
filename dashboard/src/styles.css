@@ -103,3 +103,15 @@ td input{min-height:36px;padding:5px 8px}
 .ai{border:2px dashed var(--brand);border-radius:14px;padding:16px;background:var(--brand-soft)}
 .code{font-weight:800;letter-spacing:1px;direction:ltr;unicode-bidi:isolate}
 .drop{border:2px dashed var(--line);border-radius:14px;padding:20px;text-align:center}
+.thumb-btn{all:unset;cursor:zoom-in;border-radius:10px}.thumb-btn:focus-visible{outline:2px solid var(--brand)}
+.viewer{background:rgba(0,0,0,.8)}
+.viewer-box{background:var(--card);border-radius:16px;padding:14px;max-width:min(1100px,96vw);max-height:94vh;display:flex;flex-direction:column;gap:10px}
+.viewer-img{max-width:100%;max-height:78vh;object-fit:contain;border-radius:10px;background:#000;align-self:center}
+button.tl-btn{all:unset;cursor:pointer;display:block;border-radius:10px;padding:4px 8px;margin:-4px -8px}
+button.tl-btn:hover{background:var(--brand-soft)}button.tl-btn:focus-visible{outline:2px solid var(--brand)}
+.days{display:flex;gap:8px;flex-wrap:wrap}
+.day{border:1px solid var(--line);border-radius:12px;padding:8px 12px;min-width:120px;background:var(--card);cursor:pointer;text-align:start}
+.day.off{background:var(--bad-bg);color:var(--bad);border-color:transparent}
+.slots{display:flex;gap:6px;flex-wrap:wrap}
+.slot{border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:13.5px}
+.slot.taken{background:var(--line);color:var(--mute);text-decoration:line-through}

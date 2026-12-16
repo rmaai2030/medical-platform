@@ -1,9 +1,10 @@
 // Domain types for the providers' dashboard. Times are epoch milliseconds so the
 // whole state can be saved as JSON.
 
-export type Role = 'doctor' | 'pharmacy' | 'lab' | 'radiology' | 'admin';
+export type Role = 'patient' | 'doctor' | 'pharmacy' | 'lab' | 'radiology' | 'admin';
 
 export const ROLE_LABEL: Record<Role, string> = {
+  patient: 'مريض',
   doctor: 'طبيب',
   pharmacy: 'صيدلية',
   lab: 'معمل تحاليل',
@@ -18,6 +19,7 @@ export interface Account {
   name: string;
   doctorId?: string;
   facilityId?: string;
+  patientId?: string;
 }
 
 export interface Patient {
@@ -46,7 +48,8 @@ export interface Doctor {
   slotMinutes: number;
   startHour: number;
   endHour: number;
-  offDays: number[]; // 0 = Sunday … 6 = Saturday (JS getDay)
+  offDays: number[]; // weekly days off: 0 = Sunday … 6 = Saturday (JS getDay)
+  daysOff: number[]; // specific closed dates, as the start of that day (ms)
 }
 
 export type FacilityType = 'pharmacy' | 'lab' | 'radiology';
@@ -199,6 +202,8 @@ export interface Order {
   report?: string;
   images: string[]; // small JPEG data URLs (demo); files in object storage in production
   aiAssisted?: boolean;
+  /** Demo only: draw illustrative images for this seeded order at startup. */
+  demoImages?: boolean;
   reviewedBy?: string;
   resultAt?: number;
 }

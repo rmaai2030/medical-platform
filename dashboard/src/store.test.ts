@@ -59,6 +59,71 @@ describe('visits and prescriptions', () => {
   });
 });
 
+describe('clinic schedule', () => {
+  const nextWorkday = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    while (d.getDay() === 5) d.setDate(d.getDate() + 1);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  };
+
+  it('offers slots from the working hours and slot length, minus booked ones', () => {
+    const day = nextWorkday();
+    expect(s.freeSlots('doc-1', day)).toHaveLength(12); // 17:00–21:00 every 20 min
+    s.updateSchedule('doc-1', { startHour: 18, endHour: 20, slotMinutes: 30 });
+    const slots = s.freeSlots('doc-1', day);
+    expect(slots).toHaveLength(4);
+    expect(new Date(slots[0]).getHours()).toBe(18);
+  });
+
+  it('a weekly day off or a closed date has no slots, and bad hours are refused', () => {
+    const day = nextWorkday();
+    s.toggleDayOff('doc-1', day);
+    expect(s.freeSlots('doc-1', day)).toEqual([]);
+    s.toggleDayOff('doc-1', day);
+    expect(s.freeSlots('doc-1', day).length).toBeGreaterThan(0);
+    s.updateSchedule('doc-1', { offDays: [5, new Date(day).getDay()] });
+    expect(s.freeSlots('doc-1', day)).toEqual([]);
+    expect(() => s.updateSchedule('doc-1', { startHour: 20, endHour: 18 })).toThrow(RuleError);
+    expect(() => s.updateSchedule('doc-1', { offDays: [0, 1, 2, 3, 4, 5, 6] })).toThrow(RuleError);
+  });
+});
+
+describe('patient booking', () => {
+  const nextWorkday = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    while (d.getDay() === 5) d.setDate(d.getDate() + 1);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  };
+
+  it('shows a booked slot as taken, refuses it, and suggests the nearest free one', () => {
+    const day = nextWorkday();
+    const [first, second] = s.freeSlots('doc-1', day);
+    s.book('pat-5', 'doc-1', first);
+    const view = s.slotsView('doc-1', day);
+    expect(view.find((v) => v.at === first)!.free).toBe(false);
+    expect(() => s.book('pat-2', 'doc-1', first)).toThrow(/اتحجز/);
+    expect(s.nextFree('doc-1', first)).toBe(second);
+  });
+
+  it('refuses a second booking with the same doctor the same day, and lets the patient cancel', () => {
+    const day = nextWorkday();
+    const [a, b] = s.freeSlots('doc-1', day);
+    const appt = s.book('pat-2', 'doc-1', a);
+    expect(() => s.book('pat-2', 'doc-1', b)).toThrow(/نفس اليوم/);
+    s.cancelByPatient(appt.id, 'pat-2');
+    expect(s.freeSlots('doc-1', day)).toContain(a);
+  });
+
+  it('a closed day offers nothing and the suggestion skips to the next open day', () => {
+    const day = nextWorkday();
+    s.toggleDayOff('doc-1', day);
+    expect(s.slotsView('doc-1', day)).toEqual([]);
+    expect(s.nextFree('doc-1', day)! >= day + 86_400_000).toBe(true);
+  });
+});
+
 describe('dispensing', () => {
   it('partial, then the rest at another pharmacy, never twice', () => {
     s.login('acc-ph1');
