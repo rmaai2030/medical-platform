@@ -1,0 +1,70 @@
+name: Mobile
+
+on:
+  push:
+    branches: [main, 'phase-*']
+    paths: ['mobile/**', '.github/workflows/mobile.yml']
+  pull_request:
+    paths: ['mobile/**', '.github/workflows/mobile.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # The Android/iOS project folders are generated here until a developer
+      # commits them from a machine with Flutter installed.
+      - name: Generate platform folders
+        run: |
+          if [ ! -d android ]; then
+            flutter create . --project-name medical_app --org com.rmaai.medical --platforms android,ios
+            # Release builds need internet access to reach the API.
+            sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+            # The app label shown under the icon.
+            sed -i 's#android:label="medical_app"#android:label="الرعاية الصحية"#' android/app/src/main/AndroidManifest.xml
+            rm -f test/widget_test.dart
+          fi
+
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
+      - name: Build demo APK
+        run: flutter build apk --release --dart-define=DEMO=true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medical-app-demo-apk
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+
+      # A downloadable link for phones: Releases > demo-latest
+      - name: Publish demo APK
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk medical-app-demo.apk
+          gh release delete demo-latest --yes --cleanup-tag || true
+          gh release create demo-latest medical-app-demo.apk \
+            --prerelease \
+            --target "${{ github.sha }}" \
+            --title "نسخة تجريبية للتطبيق (بيانات وهمية)" \
+            --notes "نسخة تجريبية تعمل بدون خادم وكل بياناتها وهمية. من الفرع ${{ github.ref_name }}، النسخة ${{ github.sha }}."
