@@ -18,7 +18,12 @@ Future<ClinicStore> _startApp(WidgetTester tester) async {
   return store;
 }
 
+/// Taps a widget, scrolling the front screen's list down to it first if it is not built yet.
 Future<void> _tap(WidgetTester tester, Finder f) async {
+  if (f.evaluate().isEmpty) {
+    final list = find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(f, 200, scrollable: list);
+  }
   await tester.ensureVisible(f);
   await tester.pumpAndSettle();
   await tester.tap(f);
@@ -31,6 +36,12 @@ Future<void> _logout(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('menu')));
   await tester.pumpAndSettle();
   await tester.tap(find.text('تسجيل الخروج'));
+  await tester.pumpAndSettle();
+}
+
+/// The phone's back action: closes the front screen.
+Future<void> _back(WidgetTester tester) async {
+  await tester.binding.handlePopRoute();
   await tester.pumpAndSettle();
 }
 
@@ -96,8 +107,7 @@ void main() {
     await _tap(tester, find.byKey(const Key('qty-plus-0')));
     await _tap(tester, find.byKey(const Key('confirm-dispense')));
     expect(rx.status, RxStatus.dispensed);
-    await tester.pageBack();
-    await tester.pumpAndSettle();
+    await _back(tester);
     await _logout(tester);
 
     // The patient sees it as dispensed.
@@ -120,8 +130,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('result-field')), 'الهيموجلوبين 12.1 جم/دل');
     await _tap(tester, find.byKey(const Key('submit-result')));
     expect(order.status, OrderStatus.resultReady);
-    await tester.pageBack();
-    await tester.pumpAndSettle();
+    await _back(tester);
     await _logout(tester);
 
     await _loginAs(tester, '+201000000002');
