@@ -1,0 +1,341 @@
+import { useEffect, useRef, useState } from 'react';
+import { aiErrorText, extractLabValues, getSample, makeSampleReport, namesMatch } from './ai';
+import { ResultView } from './doctor';
+import { LAB_PRICES, LAB_TESTS, RADIOLOGY_TESTS } from './seed';
+import type { Order, OrderStatus, ResultRow } from './types';
+import { ORDER_STATUS, orderFlow } from './types';
+import type { Page } from './App';
+import { Bars, Chip, Empty, Info, Kpi, OrderChip, fmtDay, fmtDayTime, guarded, money, toThumbnail, useStore } from './ui';
+
+export function centerPages(type: 'lab' | 'radiology'): Page[] {
+  return [
+    { id: 'orders', label: 'الطلبات', icon: 'list', render: () => <Orders type={type} /> },
+    { id: 'catalog', label: type === 'lab' ? 'التحاليل والأسعار' : 'أنواع الأشعة', icon: 'box', render: () => <Catalog type={type} /> },
+    { id: 'reports', label: 'التقارير', icon: 'chart', render: () => <Reports /> },
+  ];
+}
+
+const useFacilityId = () => useStore().current!.facilityId!;
+
+const GROUPS: { id: string; label: string; has: (s: OrderStatus) => boolean }[] = [
+  { id: 'new', label: 'جديدة', has: (s) => s === 'fresh' },
+  { id: 'work', label: 'قيد التنفيذ', has: (s) => ['accepted', 'scheduled', 'sample', 'processing'].includes(s) },
+  { id: 'ready', label: 'جاهزة', has: (s) => s === 'ready' },
+  { id: 'cancelled', label: 'ملغاة', has: (s) => s === 'cancelled' },
+];
+
+function Orders({ type }: { type: 'lab' | 'radiology' }) {
+  const store = useStore();
+  const facilityId = useFacilityId();
+  const [group, setGroup] = useState('new');
+  const [open, setOpen] = useState<string | null>(null);
+  const all = store.ordersOf(facilityId);
+  if (open) return <Process orderId={open} onBack={() => setOpen(null)} />;
+  const g = GROUPS.find((x) => x.id === group)!;
+  const list = all.filter((o) => g.has(o.status));
+  return (
+    <>
+      <h1>{type === 'lab' ? 'طلبات التحاليل' : 'طلبات الأشعة'}</h1>
+      <div className="kpis">
+        {GROUPS.map((x) => (
+          <button key={x.id} className="kpi" style={{ cursor: 'pointer', textAlign: 'start', outline: group === x.id ? '2px solid var(--brand)' : undefined }} onClick={() => setGroup(x.id)}>
+            <div className="v">{all.filter((o) => x.has(o.status)).length}</div>
+            <div className="l">{x.label}</div>
+          </button>
+        ))}
+      </div>
+      {!list.length ? <Empty>لا توجد طلبات {g.label}.</Empty> : (
+        <div className="card flat scroll">
+          <table>
+            <thead><tr><th>رقم الطلب</th><th>المريض</th><th>المطلوب</th><th>طلبه</th><th>التاريخ</th><th>الحالة</th></tr></thead>
+            <tbody>
+              {list.map((o) => (
+                <tr key={o.id} className="click" onClick={() => setOpen(o.id)}>
+                  <td className="code">{o.code}</td>
+                  <td><b>{store.patient(o.patientId).name}</b></td>
+                  <td>{o.tests.join('، ')}</td>
+                  <td>{o.doctorId ? store.doctor(o.doctorId).name : 'حجز مباشر من المريض'}</td>
+                  <td>{fmtDay(o.createdAt)}</td>
+                  <td><OrderChip s={o.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Process({ orderId, onBack }: { orderId: string; onBack: () => void }) {
+  const store = useStore();
+  const o = store.order(orderId)!;
+  const p = store.patient(o.patientId);
+  const flow = orderFlow(o.type);
+  const idx = flow.indexOf(o.status);
+  const canAdvance = idx >= 0 && idx < flow.length - 2;
+  const canResult = idx >= 2 && o.status !== 'ready';
+  return (
+    <>
+      <div className="spread">
+        <div>
+          <button className="btn sm" onClick={onBack}>→ رجوع</button>
+          <h1 style={{ marginTop: 10 }}>{p.name} · <span className="code">{o.code}</span></h1>
+        </div>
+        <OrderChip s={o.status} />
+      </div>
+      <div className="grid g2">
+        <div className="card stack" style={{ gap: 4 }}>
+          <Info label="المريض">{p.name} · {store.age(p)} سنة · {p.gender === 'male' ? 'ذكر' : 'أنثى'}</Info>
+          {o.type === 'radiology' && p.allergies.length > 0 && <Info label="حساسية"><Chip tone="bad">{p.allergies.join('، ')}</Chip></Info>}
+          <Info label="المطلوب">{o.tests.join('، ')}</Info>
+          <Info label="طلبه">{o.doctorId ? store.doctor(o.doctorId).name : 'المريض مباشرة'}</Info>
+          {o.scheduledAt && <Info label="الموعد">{fmtDayTime(o.scheduledAt)}</Info>}
+          <p className="small mute" style={{ margin: '6px 0 0' }}>المركز يرى بيانات الطلب فقط، وليس الملف الطبي للمريض.</p>
+        </div>
+        <div className="card stack">
+          <h3>مراحل الطلب</h3>
+          <div className="row" style={{ gap: 6 }}>
+            {flow.map((s, i) => (
+              <Chip key={s} tone={o.status === 'cancelled' ? 'neutral' : i < idx || o.status === 'ready' ? 'good' : i === idx ? 'info' : 'neutral'}>
+                {i < idx || o.status === 'ready' ? '✓ ' : ''}{ORDER_STATUS[s]}
+              </Chip>
+            ))}
+          </div>
+          {o.status === 'cancelled' && <div className="alert bad">الطلب ملغي.</div>}
+          {canAdvance && (
+            <div className="row">
+              <button className="btn primary" onClick={() => guarded(() => store.advanceOrder(o.id))}>الانتقال إلى: {ORDER_STATUS[flow[idx + 1]]}</button>
+              <button className="btn danger" onClick={() => guarded(() => store.cancelOrder(o.id), 'تم إلغاء الطلب')}>إلغاء الطلب</button>
+            </div>
+          )}
+          {o.status !== 'cancelled' && !canResult && o.status !== 'ready' && <p className="small mute" style={{ margin: 0 }}>إدخال النتيجة يُتاح بعد تحديد الموعد.</p>}
+        </div>
+      </div>
+      {canResult && (o.type === 'lab' ? <LabResultEntry o={o} /> : <RadiologyReport o={o} />)}
+      {o.status === 'ready' && (
+        <div className="card stack">
+          <div className="alert good">النتيجة وصلت للمريض{o.doctorId ? ' والطبيب' : ''}.</div>
+          <ResultView o={o} />
+        </div>
+      )}
+    </>
+  );
+}
+
+const emptyRow = (test = ''): ResultRow => ({ test, value: '', unit: '', range: '', flag: 'unknown' });
+
+function LabResultEntry({ o }: { o: Order }) {
+  const store = useStore();
+  const p = store.patient(o.patientId);
+  const [rows, setRows] = useState<ResultRow[]>(() => [emptyRow()]);
+  const [image, setImage] = useState<Blob | null>(null);
+  const [preview, setPreview] = useState<string>('');
+  const [thumb, setThumb] = useState<string>('');
+  const [aiOk, setAiOk] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [aiUsed, setAiUsed] = useState(false);
+  const [notes, setNotes] = useState<string[]>([]);
+  const [mismatch, setMismatch] = useState<string | null>(null);
+  const [reviewed, setReviewed] = useState(false);
+  const [err, setErr] = useState('');
+  const ctl = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    getSample().then((s) => live && setAiOk(!!s));
+    return () => {
+      live = false;
+      ctl.current?.abort();
+    };
+  }, []);
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+
+  const useImage = async (b: Blob) => {
+    setImage(b);
+    setPreview(URL.createObjectURL(b));
+    setThumb(await toThumbnail(b));
+    setNotes([]);
+    setMismatch(null);
+    setErr('');
+  };
+
+  const extract = async () => {
+    if (!image) return;
+    setBusy(true);
+    setErr('');
+    ctl.current = new AbortController();
+    try {
+      const out = await extractLabValues(image, { tests: o.tests }, ctl.current.signal);
+      if (!out.rows.length) {
+        setErr('لم نجد قيماً في الصورة. أدخلها يدوياً.');
+      } else {
+        setRows(out.rows);
+        setAiUsed(true);
+        setReviewed(false);
+      }
+      setNotes(out.warnings);
+      const match = namesMatch(out.patient_name, p.name);
+      setMismatch(match === false ? out.patient_name : null);
+    } catch (e) {
+      if ((e as { code?: string })?.code !== 'cancelled') setErr(aiErrorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const update = (i: number, k: keyof ResultRow, v: string) => {
+    setRows(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+    setReviewed(false);
+  };
+
+  const submit = () => {
+    if (mismatch) {
+      setErr('اسم المريض على التقرير مختلف. تأكد من التقرير أو اضغط "التقرير صحيح" قبل الإرسال.');
+      return;
+    }
+    guarded(() => store.submitLabResult(o.id, rows, { images: thumb ? [thumb] : [], aiAssisted: aiUsed, reviewed }), 'وصلت النتيجة للمريض والطبيب');
+  };
+
+  return (
+    <div className="card stack">
+      <h2>إدخال النتيجة</h2>
+      <div className="ai stack">
+        <div className="spread">
+          <div>
+            <h3>قراءة صورة النتيجة بالذكاء الاصطناعي</h3>
+            <p className="small" style={{ margin: 0 }}>ارفع صورة التقرير، والذكاء الاصطناعي يملأ الجدول. أنت تراجع وتصحح قبل الإرسال.</p>
+          </div>
+          {aiOk === false && <Chip tone="warn">غير متاح في هذا العرض</Chip>}
+        </div>
+        <div className="row">
+          <label className="btn">
+            رفع صورة النتيجة
+            <input type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => e.target.files?.[0] && useImage(e.target.files[0])} />
+          </label>
+          <button className="btn" onClick={async () => useImage(await makeSampleReport(p.name, store.facility(o.facilityId).name, o.tests))}>
+            جرّب بصورة تقرير وهمية
+          </button>
+          {image && aiOk && !busy && <button className="btn primary" onClick={extract}>استخراج القيم</button>}
+          {busy && <><span className="mute">جاري القراءة… قد تأخذ حتى دقيقة</span><button className="btn sm" onClick={() => ctl.current?.abort()}>إيقاف</button></>}
+        </div>
+        <p className="small mute" style={{ margin: 0 }}>
+          في هذه النسخة التجريبية لا ترفع تحليلاً لمريض حقيقي. في التشغيل الفعلي تُحذف بيانات المريض من الصورة قبل القراءة، أو تتم القراءة على خوادم داخل مصر، حسب المراجعة القانونية. ملفات PDF تُقرأ في النسخة الكاملة.
+        </p>
+        {preview && <img src={preview} className="preview" alt="صورة النتيجة المرفوعة" />}
+        {mismatch && (
+          <div className="alert bad spread">
+            <span>⚠ الاسم على التقرير ({mismatch}) لا يطابق صاحب الطلب ({p.name}). تأكد إنك رفعت التقرير الصحيح.</span>
+            <button className="btn sm" onClick={() => { setMismatch(null); setErr(''); }}>التقرير صحيح</button>
+          </div>
+        )}
+        {notes.map((n, i) => <div key={i} className="alert warn">{n}</div>)}
+        {err && <div className="alert bad">{err}</div>}
+      </div>
+
+      <div className="spread">
+        <h3>القيم {aiUsed && <Chip tone="info">مستخرجة بالذكاء الاصطناعي – راجعها</Chip>}</h3>
+        <button className="btn sm" onClick={() => setRows([...rows, emptyRow()])}>+ سطر</button>
+      </div>
+      <div className="scroll">
+        <table>
+          <thead><tr><th>التحليل</th><th>القيمة</th><th>الوحدة</th><th>المعدل الطبيعي</th><th>التقييم</th><th></th></tr></thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}>
+                <td><input dir="ltr" value={r.test} onChange={(e) => update(i, 'test', e.target.value)} aria-label="التحليل" list="lab-tests" /></td>
+                <td><input dir="ltr" value={r.value} onChange={(e) => update(i, 'value', e.target.value)} aria-label="القيمة" style={{ width: 90 }} /></td>
+                <td><input dir="ltr" value={r.unit} onChange={(e) => update(i, 'unit', e.target.value)} aria-label="الوحدة" style={{ width: 100 }} /></td>
+                <td><input dir="ltr" value={r.range} onChange={(e) => update(i, 'range', e.target.value)} aria-label="المعدل الطبيعي" style={{ width: 130 }} /></td>
+                <td>
+                  <select value={r.flag} onChange={(e) => update(i, 'flag', e.target.value)} aria-label="التقييم" style={{ width: 110 }}>
+                    <option value="normal">طبيعي</option>
+                    <option value="high">مرتفع</option>
+                    <option value="low">منخفض</option>
+                    <option value="unknown">—</option>
+                  </select>
+                </td>
+                <td><button className="btn sm danger" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label="حذف السطر">✕</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <datalist id="lab-tests">{LAB_TESTS.map((t) => <option key={t} value={t} />)}</datalist>
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />
+        راجعت كل القيم مع التقرير الأصلي، وهي صحيحة
+      </label>
+      {err && !image && <div className="alert bad">{err}</div>}
+      <button className="btn primary" style={{ alignSelf: 'flex-start', minHeight: 52 }} onClick={submit} disabled={!reviewed}>إرسال النتيجة للمريض والطبيب</button>
+    </div>
+  );
+}
+
+function RadiologyReport({ o }: { o: Order }) {
+  const store = useStore();
+  const [report, setReport] = useState('');
+  const [images, setImages] = useState<string[]>([]);
+  const add = async (files: FileList | null) => {
+    if (!files) return;
+    const out: string[] = [];
+    for (const f of Array.from(files).slice(0, 6)) out.push(await toThumbnail(f, 900));
+    setImages([...images, ...out].slice(0, 6));
+  };
+  return (
+    <div className="card stack">
+      <h2>تقرير الأشعة</h2>
+      <label className="f">التقرير والانطباع
+        <textarea value={report} onChange={(e) => setReport(e.target.value)} placeholder="الفحص: … النتيجة: … الانطباع: …" />
+      </label>
+      <div className="row">
+        <label className="btn">إرفاق صور الأشعة<input type="file" accept="image/*" multiple hidden onChange={(e) => add(e.target.files)} /></label>
+        <span className="small mute">صور JPG/PNG الآن؛ ربط ملفات DICOM وأنظمة PACS في مرحلة لاحقة.</span>
+      </div>
+      {images.length > 0 && <div className="row">{images.map((src, i) => <img key={i} src={src} className="thumb" alt={`صورة أشعة ${i + 1}`} />)}</div>}
+      <button className="btn primary" style={{ alignSelf: 'flex-start', minHeight: 52 }} onClick={() => guarded(() => store.submitRadiologyReport(o.id, report, images), 'وصل التقرير للمريض والطبيب')}>إرسال التقرير</button>
+    </div>
+  );
+}
+
+function Catalog({ type }: { type: 'lab' | 'radiology' }) {
+  return (
+    <>
+      <h1>{type === 'lab' ? 'التحاليل والأسعار' : 'أنواع الأشعة'}</h1>
+      <p className="mute" style={{ margin: 0 }}>الأسعار للعرض على المريض فقط؛ الدفع يتم في المكان، ولا تحصيل داخل المنصة. الأسعار هنا وهمية للتجربة.</p>
+      <div className="card flat scroll">
+        <table>
+          <thead><tr><th>الاسم</th>{type === 'lab' && <><th>السعر</th><th>مدة النتيجة</th></>}{type === 'radiology' && <th>التحضير</th>}</tr></thead>
+          <tbody>
+            {type === 'lab'
+              ? LAB_TESTS.map((t) => <tr key={t}><td>{t}</td><td>{money(LAB_PRICES[t])}</td><td>{['فيتامين د', 'هرمون الغدة الدرقية TSH'].includes(t) ? '24 ساعة' : 'نفس اليوم'}</td></tr>)
+              : RADIOLOGY_TESTS.map((t) => <tr key={t}><td>{t}</td><td>{t.includes('سونار') ? 'صيام 6 ساعات ومثانة ممتلئة' : t.includes('مقطعية') || t.includes('رنين') ? 'إحضار الأشعات السابقة' : 'لا يوجد'}</td></tr>)}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+function Reports() {
+  const store = useStore();
+  const facilityId = useFacilityId();
+  const all = store.ordersOf(facilityId);
+  const counts: Record<string, number> = {};
+  for (const o of all) for (const t of o.tests) counts[t] = (counts[t] ?? 0) + 1;
+  const top = Object.entries(counts).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+  const ai = all.filter((o) => o.aiAssisted).length;
+  return (
+    <>
+      <h1>التقارير</h1>
+      <div className="kpis">
+        <Kpi value={all.length} label="إجمالي الطلبات" />
+        <Kpi value={all.filter((o) => o.status === 'ready').length} label="منفذة" />
+        <Kpi value={all.filter((o) => !['ready', 'cancelled'].includes(o.status)).length} label="معلقة" />
+        <Kpi value={all.filter((o) => o.status === 'cancelled').length} label="ملغاة" />
+        <Kpi value={ai} label="نتائج بمساعدة AI" />
+      </div>
+      <div className="card stack"><h3>الأكثر طلباً</h3><Bars rows={top} /></div>
+    </>
+  );
+}

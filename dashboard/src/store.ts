@@ -1,0 +1,453 @@
+import { DRUGS, seedState } from './seed';
+import type {
+  Account, Appointment, ApptStatus, DispenseAction, Drug, Encounter, Order, OrderType, Patient, Prescription,
+  ResultRow, RxItem, State, SubStatus,
+} from './types';
+import { orderFlow, RX_STATUS } from './types';
+
+const DAY = 86_400_000;
+const ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
+const STORAGE_KEY = 'medical-dashboard-demo-v1';
+
+/** A rule refused the action. The message is Arabic and safe to show. */
+export class RuleError extends Error {}
+
+/** Same format and check character as the server's Patient ID. */
+export function makeCode(prefix: string, rnd: () => number = Math.random): string {
+  let body = '';
+  for (let i = 0; i < 7; i++) body += ALPHABET[Math.floor(rnd() * ALPHABET.length)];
+  let sum = 0;
+  for (let i = 0; i < body.length; i++) sum += ALPHABET.indexOf(body[i]) * (i + 2);
+  const full = body + ALPHABET[sum % ALPHABET.length];
+  return `${prefix}-${full.slice(0, 4)}-${full.slice(4)}`;
+}
+
+const norm = (code: string) => code.toUpperCase().replace(/[\s-]/g, '');
+const dayStart = (ts: number) => {
+  const d = new Date(ts);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+};
+
+/**
+ * All dashboard data and the rules that guard it. In the demo it is kept in the
+ * viewer's browser; in production the same operations are server API calls.
+ */
+export class Store {
+  state: State;
+  current: Account | null = null;
+  private listeners = new Set<() => void>();
+  private version = 0;
+
+  constructor(private persist = true, now = Date.now()) {
+    this.state = (persist && this.load()) || seedState(now, (p) => makeCode(p));
+  }
+
+  // ------------------------------------------------------------ plumbing
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+  getVersion = () => this.version;
+
+  private load(): State | null {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      const s = JSON.parse(raw) as State;
+      return s.version === 1 ? s : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private save() {
+    if (!this.persist) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+    } catch {
+      // Storage full or unavailable: the demo keeps working for this visit.
+    }
+  }
+
+  private changed() {
+    this.version++;
+    this.save();
+    this.listeners.forEach((fn) => fn());
+  }
+
+  private id(prefix: string) {
+    return `${prefix}-${++this.state.seq}`;
+  }
+
+  private log(action: string, patientId?: string) {
+    this.state.audit.unshift({ at: Date.now(), actor: this.current?.name ?? 'النظام', action, patientId });
+    if (this.state.audit.length > 500) this.state.audit.length = 500;
+  }
+
+  reset() {
+    const who = this.current?.id;
+    this.state = seedState(Date.now(), (p) => makeCode(p));
+    this.current = this.state.accounts.find((a) => a.id === who) ?? null;
+    this.changed();
+  }
+
+  login(accountId: string) {
+    this.current = this.state.accounts.find((a) => a.id === accountId) ?? null;
+    if (this.current) this.log('تسجيل دخول للوحة');
+    this.changed();
+  }
+
+  logout() {
+    this.current = null;
+    this.changed();
+  }
+
+  // ------------------------------------------------------------- lookups
+
+  patient = (id: string): Patient => this.state.patients.find((p) => p.id === id)!;
+  doctor = (id: string) => this.state.doctors.find((d) => d.id === id)!;
+  facility = (id: string) => this.state.facilities.find((f) => f.id === id)!;
+  rx = (id: string): Prescription | undefined => this.state.prescriptions.find((r) => r.id === id);
+  order = (id: string): Order | undefined => this.state.orders.find((o) => o.id === id);
+  drug = (id?: string): Drug | undefined => DRUGS.find((d) => d.id === id);
+
+  age(p: Patient) {
+    const b = new Date(p.birth);
+    const n = new Date();
+    let a = n.getFullYear() - b.getFullYear();
+    if (n.getMonth() < b.getMonth() || (n.getMonth() === b.getMonth() && n.getDate() < b.getDate())) a--;
+    return a;
+  }
+
+  // -------------------------------------------------------- doctor: access
+
+  /**
+   * A doctor sees a patient's file only through a relation (an appointment with
+   * them, or a visit they recorded) or the patient's active consent. Never from the role alone.
+   */
+  doctorMayOpen(doctorId: string, patientId: string, now = Date.now()): boolean {
+    const s = this.state;
+    return (
+      s.appointments.some((a) => a.doctorId === doctorId && a.patientId === patientId && a.status !== 'cancelled') ||
+      s.encounters.some((e) => e.doctorId === doctorId && e.patientId === patientId) ||
+      s.consents.some((c) => c.doctorId === doctorId && c.patientId === patientId && !c.revokedAt && c.expiresAt > now)
+    );
+  }
+
+  findPatientByCode(code: string): Patient | undefined {
+    const c = norm(code);
+    return this.state.patients.find((p) => norm(p.code) === c || norm(p.code) === `EG${c}`);
+  }
+
+  /** In production the patient approves in their app; the demo records the approval at once. */
+  grantConsentDemo(doctorId: string, patientId: string) {
+    this.state.consents.push({ id: this.id('cns'), patientId, doctorId, scope: 'full', grantedAt: Date.now(), expiresAt: Date.now() + 30 * DAY });
+    this.log('موافقة المريض على فتح ملفه (30 يوماً)', patientId);
+    this.changed();
+  }
+
+  /** Records every time a doctor opens a file. */
+  openFile(doctorId: string, patientId: string) {
+    if (!this.doctorMayOpen(doctorId, patientId)) throw new RuleError('لا يوجد موعد أو موافقة من المريض تسمح بفتح ملفه');
+    this.log('فتح الملف الطبي', patientId);
+    this.changed();
+  }
+
+  // ------------------------------------------------------- appointments
+
+  appointmentsOn(doctorId: string, day: number): Appointment[] {
+    const d0 = dayStart(day);
+    return this.state.appointments
+      .filter((a) => a.doctorId === doctorId && a.start >= d0 && a.start < d0 + DAY && a.status !== 'cancelled')
+      .sort((a, b) => a.start - b.start);
+  }
+
+  upcoming(doctorId: string, now = Date.now()): Appointment[] {
+    const tomorrow = dayStart(now) + DAY;
+    return this.state.appointments
+      .filter((a) => a.doctorId === doctorId && a.start >= tomorrow && a.status === 'booked')
+      .sort((a, b) => a.start - b.start);
+  }
+
+  setAppointmentStatus(id: string, status: ApptStatus) {
+    const a = this.state.appointments.find((x) => x.id === id)!;
+    a.status = status;
+    this.log(`تغيير حالة موعد إلى ${status}`, a.patientId);
+    this.changed();
+  }
+
+  // -------------------------------------------------------------- drugs
+
+  searchDrugs(q: string): Drug[] {
+    const s = q.trim().toLowerCase();
+    if (!s) return [];
+    return DRUGS.filter((d) => d.trade.toLowerCase().includes(s) || d.ingredient.toLowerCase().includes(s)).slice(0, 8);
+  }
+
+  /** Same active ingredient, strength and form. */
+  alternatives(item: RxItem): Drug[] {
+    if (item.manual || !item.drugId) return [];
+    return DRUGS.filter((d) => d.id !== item.drugId && d.ingredient === item.ingredient && d.strength === item.strength && d.form === item.form);
+  }
+
+  /** Demo safety check: penicillin allergy against penicillin-family drugs, and direct ingredient matches. */
+  allergyClash(patient: Patient, item: RxItem): string | null {
+    const ing = item.ingredient.toLowerCase();
+    for (const a of patient.allergies) {
+      if (a.includes('بنسلين') && /amoxicillin|ampicillin|penicillin/.test(ing)) return a;
+      if (a.includes('سلفا') && /sulfa|sulpha|sulfamethoxazole/.test(ing)) return a;
+      if (ing && a.toLowerCase().includes(ing)) return a;
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------------- visits
+
+  finishVisit(v: {
+    doctorId: string;
+    patientId: string;
+    appointmentId?: string;
+    complaint: string;
+    diagnosis: string;
+    notes?: string;
+    items: RxItem[];
+    rxNotes?: string;
+    labTests?: string[];
+    labId?: string;
+    radTests?: string[];
+    radId?: string;
+  }): Encounter {
+    if (!this.doctorMayOpen(v.doctorId, v.patientId)) throw new RuleError('لا يوجد موعد أو موافقة تسمح بفتح ملف هذا المريض');
+    if (!v.diagnosis.trim()) throw new RuleError('اكتب التشخيص أولاً');
+    if (v.items.some((i) => this.drug(i.drugId)?.controlled)) {
+      throw new RuleError('الأدوية المخدرة والمؤثرات العقلية لا تُكتب إلكترونياً في هذه المرحلة');
+    }
+    const now = Date.now();
+    let rxId: string | undefined;
+    if (v.items.length) {
+      const rx: Prescription = {
+        id: this.id('rx'), code: makeCode('RX'), patientId: v.patientId, doctorId: v.doctorId, issuedAt: now,
+        expiresAt: now + 7 * DAY, items: v.items.map((i) => ({ ...i, dispensed: 0 })), notes: v.rxNotes ?? '', status: 'fresh', events: [],
+      };
+      this.state.prescriptions.push(rx);
+      rxId = rx.id;
+    }
+    const orderIds: string[] = [];
+    if (v.labTests?.length && v.labId) orderIds.push(this.newOrder('lab', v.patientId, v.labId, v.labTests, v.doctorId).id);
+    if (v.radTests?.length && v.radId) orderIds.push(this.newOrder('radiology', v.patientId, v.radId, v.radTests, v.doctorId).id);
+    const e: Encounter = {
+      id: this.id('enc'), patientId: v.patientId, doctorId: v.doctorId, at: now, complaint: v.complaint, diagnosis: v.diagnosis,
+      notes: v.notes ?? '', rxId, orderIds,
+    };
+    this.state.encounters.push(e);
+    if (v.appointmentId) {
+      const a = this.state.appointments.find((x) => x.id === v.appointmentId);
+      if (a) a.status = 'done';
+    }
+    this.log(rxId ? 'حفظ زيارة وإصدار روشتة' : 'حفظ زيارة', v.patientId);
+    this.changed();
+    return e;
+  }
+
+  cancelPrescription(rxId: string, doctorId: string) {
+    const rx = this.rx(rxId)!;
+    if (rx.doctorId !== doctorId) throw new RuleError('لا يمكنك إلغاء روشتة طبيب آخر');
+    if (rx.items.some((i) => i.dispensed > 0)) throw new RuleError('صُرف جزء من الروشتة، لا يمكن إلغاؤها');
+    rx.status = 'cancelled';
+    this.log('إلغاء روشتة', rx.patientId);
+    this.changed();
+  }
+
+  // ------------------------------------------------------ prescriptions
+
+  private expireOld(now = Date.now()) {
+    for (const rx of this.state.prescriptions) {
+      if (['fresh', 'opened', 'partial'].includes(rx.status) && rx.expiresAt < now) rx.status = 'expired';
+    }
+  }
+
+  isClosed = (rx: Prescription) => ['dispensed', 'expired', 'cancelled'].includes(rx.status);
+
+  /** The pharmacy looks a prescription up by its code (typed, or read from the QR). */
+  openByCode(raw: string, facilityId: string): Prescription | undefined {
+    this.expireOld();
+    const c = norm(raw);
+    const rx = this.state.prescriptions.find((r) => norm(r.code) === c || norm(r.code) === `RX${c}`);
+    if (!rx) return undefined;
+    if (rx.status === 'fresh') {
+      rx.status = 'opened';
+      rx.events.push({ at: Date.now(), facilityId, by: this.current?.name ?? '', summary: 'فتحت الصيدلية الروشتة' });
+    }
+    this.log('فتح روشتة للصرف', rx.patientId);
+    this.changed();
+    return rx;
+  }
+
+  /**
+   * Records what was given, line by line. Quantities beyond what remains, a substitute
+   * the doctor did not allow, and any dispensing from a closed prescription are refused.
+   */
+  dispense(rxId: string, facilityId: string, actions: Record<number, DispenseAction>) {
+    this.expireOld();
+    const rx = this.rx(rxId);
+    if (!rx) throw new RuleError('الروشتة غير موجودة');
+    if (this.isClosed(rx)) throw new RuleError(`الروشتة ${RX_STATUS[rx.status]}، لا يمكن الصرف منها`);
+    const entries = Object.entries(actions).map(([k, a]) => [Number(k), a] as const);
+    for (const [i, a] of entries) {
+      const item = rx.items[i];
+      if (!item) throw new RuleError('سطر غير موجود في الروشتة');
+      if (a.qty < 0 || a.qty > item.qty - item.dispensed) throw new RuleError(`الكمية أكبر من المتبقي لـ ${item.name}`);
+      if (a.substitute && !item.substitution) throw new RuleError(`الطبيب لم يسمح ببديل لـ ${item.name}`);
+    }
+    const parts: string[] = [];
+    for (const [i, a] of entries) {
+      const item = rx.items[i];
+      if (a.unavailable && a.qty === 0) {
+        item.unavailable = true;
+        parts.push(`${item.name}: غير متوفر`);
+        continue;
+      }
+      if (a.qty === 0) continue;
+      item.dispensed += a.qty;
+      item.unavailable = false;
+      if (a.substitute) item.dispensedAs = a.substitute;
+      parts.push(`${a.substitute ?? item.name} × ${a.qty}`);
+    }
+    if (!parts.length) throw new RuleError('لم تحدد أي دواء للصرف');
+    const all = rx.items.every((i) => i.dispensed >= i.qty);
+    const any = rx.items.some((i) => i.dispensed > 0);
+    rx.status = all ? 'dispensed' : any ? 'partial' : 'opened';
+    rx.events.push({ at: Date.now(), facilityId, by: this.current?.name ?? '', summary: parts.join('، ') });
+    this.log(all ? 'صرف روشتة بالكامل' : 'صرف جزئي لروشتة', rx.patientId);
+    this.changed();
+  }
+
+  prescriptionsSeenBy(facilityId: string) {
+    return this.state.prescriptions
+      .filter((r) => r.events.some((e) => e.facilityId === facilityId))
+      .sort((a, b) => b.issuedAt - a.issuedAt);
+  }
+
+  setStock(facilityId: string, drugId: string, available: boolean) {
+    (this.state.stock[facilityId] ??= {})[drugId] = available;
+    this.changed();
+  }
+
+  inStock = (facilityId: string, drugId: string) => this.state.stock[facilityId]?.[drugId] !== false;
+
+  // ------------------------------------------------------------- orders
+
+  private newOrder(type: OrderType, patientId: string, facilityId: string, tests: string[], doctorId?: string): Order {
+    const o: Order = {
+      id: this.id('ord'), code: makeCode(type === 'lab' ? 'LB' : 'RD'), type, patientId, doctorId, facilityId, tests,
+      createdAt: Date.now(), status: 'fresh', images: [],
+    };
+    this.state.orders.push(o);
+    return o;
+  }
+
+  ordersOf(facilityId: string) {
+    return this.state.orders.filter((o) => o.facilityId === facilityId).sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  advanceOrder(id: string) {
+    const o = this.order(id)!;
+    const flow = orderFlow(o.type);
+    const i = flow.indexOf(o.status);
+    if (i < 0 || i >= flow.length - 2) throw new RuleError('أدخل النتيجة لإكمال الطلب');
+    o.status = flow[i + 1];
+    if (o.status === 'scheduled') o.scheduledAt = Date.now() + 2 * 3_600_000;
+    this.log(`تحديث طلب ${o.code}`, o.patientId);
+    this.changed();
+  }
+
+  cancelOrder(id: string) {
+    const o = this.order(id)!;
+    if (o.status === 'ready') throw new RuleError('الطلب مكتمل');
+    o.status = 'cancelled';
+    this.log(`إلغاء طلب ${o.code}`, o.patientId);
+    this.changed();
+  }
+
+  /** A lab result is released only after a person at the lab has reviewed the values. */
+  submitLabResult(id: string, rows: ResultRow[], opts: { images: string[]; aiAssisted: boolean; reviewed: boolean }) {
+    const o = this.order(id)!;
+    if (o.status === 'cancelled') throw new RuleError('الطلب ملغي');
+    const clean = rows.filter((r) => r.test.trim() && r.value.trim());
+    if (!clean.length) throw new RuleError('أدخل قيمة واحدة على الأقل');
+    if (!opts.reviewed) throw new RuleError('راجع القيم مع الأصل وأكّد المراجعة قبل الإرسال');
+    o.rows = clean;
+    o.images = opts.images;
+    o.aiAssisted = opts.aiAssisted;
+    o.reviewedBy = this.current?.name;
+    o.status = 'ready';
+    o.resultAt = Date.now();
+    this.log(`إصدار نتيجة ${o.code}${opts.aiAssisted ? ' (بمساعدة الذكاء الاصطناعي ومراجعة بشرية)' : ''}`, o.patientId);
+    this.changed();
+  }
+
+  submitRadiologyReport(id: string, report: string, images: string[]) {
+    const o = this.order(id)!;
+    if (o.status === 'cancelled') throw new RuleError('الطلب ملغي');
+    if (!report.trim()) throw new RuleError('اكتب التقرير أولاً');
+    o.report = report.trim();
+    o.images = images;
+    o.reviewedBy = this.current?.name;
+    o.status = 'ready';
+    o.resultAt = Date.now();
+    this.log(`إصدار تقرير أشعة ${o.code}`, o.patientId);
+    this.changed();
+  }
+
+  // ----------------------------------------------------------- timeline
+
+  timeline(patientId: string) {
+    const s = this.state;
+    const out: { at: number; kind: 'visit' | 'rx' | 'lab' | 'radiology'; title: string; detail: string; ref: string }[] = [];
+    for (const e of s.encounters.filter((e) => e.patientId === patientId)) {
+      out.push({ at: e.at, kind: 'visit', title: `زيارة: ${this.doctor(e.doctorId).name}`, detail: e.diagnosis, ref: e.id });
+    }
+    for (const r of s.prescriptions.filter((r) => r.patientId === patientId)) {
+      out.push({ at: r.issuedAt, kind: 'rx', title: `روشتة ${r.code}`, detail: `${r.items.map((i) => i.name).join('، ')} · ${RX_STATUS[r.status]}`, ref: r.id });
+    }
+    for (const o of s.orders.filter((o) => o.patientId === patientId && o.status !== 'cancelled')) {
+      out.push({ at: o.resultAt ?? o.createdAt, kind: o.type, title: o.tests.join('، '), detail: this.facility(o.facilityId).name, ref: o.id });
+    }
+    return out.sort((a, b) => b.at - a.at);
+  }
+
+  // -------------------------------------------------------------- admin
+
+  decideApplication(id: string, approve: boolean, reason?: string) {
+    const a = this.state.applications.find((x) => x.id === id)!;
+    if (a.status !== 'pending') throw new RuleError('تم البت في هذا الطلب');
+    if (!approve && !reason?.trim()) throw new RuleError('اكتب سبب الرفض ليصل لمقدم الطلب');
+    a.status = approve ? 'approved' : 'rejected';
+    a.decidedAt = Date.now();
+    a.reason = approve ? undefined : reason?.trim();
+    if (approve) {
+      const plan = this.state.plans.find((p) => p.forKind === a.kind)!;
+      this.state.subscriptions.push({
+        id: this.id('sub'), subscriber: a.name, kind: a.kind, planId: plan.id, status: 'trial', since: Date.now(), renewsAt: Date.now() + plan.trialDays * DAY,
+      });
+    }
+    this.log(`${approve ? 'قبول' : 'رفض'} طلب انضمام: ${a.name}`);
+    this.changed();
+  }
+
+  /** No payments in the platform: the admin records a payment made outside it. */
+  setSubscription(id: string, status: SubStatus) {
+    const sub = this.state.subscriptions.find((x) => x.id === id)!;
+    sub.status = status;
+    if (status === 'active') sub.renewsAt = Math.max(sub.renewsAt, Date.now()) + 30 * DAY;
+    this.log(`تحديث اشتراك ${sub.subscriber}: ${status}`);
+    this.changed();
+  }
+
+  setComplaint(id: string, status: 'open' | 'in_progress' | 'closed') {
+    this.state.complaints.find((c) => c.id === id)!.status = status;
+    this.log('تحديث حالة شكوى');
+    this.changed();
+  }
+}

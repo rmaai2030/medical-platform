@@ -1,0 +1,278 @@
+// Domain types for the providers' dashboard. Times are epoch milliseconds so the
+// whole state can be saved as JSON.
+
+export type Role = 'doctor' | 'pharmacy' | 'lab' | 'radiology' | 'admin';
+
+export const ROLE_LABEL: Record<Role, string> = {
+  doctor: 'طبيب',
+  pharmacy: 'صيدلية',
+  lab: 'معمل تحاليل',
+  radiology: 'مركز أشعة',
+  admin: 'إدارة المنصة',
+};
+
+export interface Account {
+  id: string;
+  phone: string;
+  role: Role;
+  name: string;
+  doctorId?: string;
+  facilityId?: string;
+}
+
+export interface Patient {
+  id: string;
+  code: string;
+  name: string;
+  birth: string; // YYYY-MM-DD
+  gender: 'male' | 'female';
+  phone: string;
+  governorate: string;
+  allergies: string[];
+  chronic: string[];
+  surgeries: string[];
+  meds: string[];
+}
+
+export interface Doctor {
+  id: string;
+  name: string;
+  specialty: string;
+  governorate: string;
+  city: string;
+  clinic: string;
+  address: string;
+  fee: number;
+  slotMinutes: number;
+  startHour: number;
+  endHour: number;
+  offDays: number[]; // 0 = Sunday … 6 = Saturday (JS getDay)
+}
+
+export type FacilityType = 'pharmacy' | 'lab' | 'radiology';
+
+export interface Facility {
+  id: string;
+  name: string;
+  type: FacilityType;
+  governorate: string;
+  city: string;
+  address: string;
+}
+
+export type ApptStatus = 'booked' | 'arrived' | 'done' | 'cancelled' | 'no_show';
+
+export interface Appointment {
+  id: string;
+  patientId: string;
+  doctorId: string;
+  start: number;
+  status: ApptStatus;
+}
+
+export interface Consent {
+  id: string;
+  patientId: string;
+  doctorId: string;
+  scope: 'full';
+  grantedAt: number;
+  expiresAt: number;
+  revokedAt?: number;
+}
+
+export interface Encounter {
+  id: string;
+  patientId: string;
+  doctorId: string;
+  at: number;
+  complaint: string;
+  diagnosis: string;
+  notes: string;
+  rxId?: string;
+  orderIds: string[];
+}
+
+export interface Drug {
+  id: string;
+  trade: string;
+  ingredient: string;
+  strength: string;
+  form: string;
+  controlled?: boolean;
+}
+
+export interface RxItem {
+  drugId?: string;
+  name: string;
+  ingredient: string;
+  strength: string;
+  form: string;
+  dose: string;
+  frequency: string;
+  duration: string;
+  instructions: string;
+  substitution: boolean;
+  manual: boolean;
+  qty: number;
+  dispensed: number;
+  dispensedAs?: string;
+  unavailable?: boolean;
+}
+
+export type RxStatus = 'fresh' | 'opened' | 'partial' | 'dispensed' | 'expired' | 'cancelled';
+
+export const RX_STATUS: Record<RxStatus, string> = {
+  fresh: 'جديدة',
+  opened: 'تم فتحها',
+  partial: 'صُرف جزء منها',
+  dispensed: 'صُرفت بالكامل',
+  expired: 'منتهية الصلاحية',
+  cancelled: 'ملغاة',
+};
+
+export interface DispenseEvent {
+  at: number;
+  facilityId: string;
+  by: string;
+  summary: string;
+}
+
+export interface Prescription {
+  id: string;
+  code: string;
+  patientId: string;
+  doctorId: string;
+  issuedAt: number;
+  expiresAt: number;
+  items: RxItem[];
+  notes: string;
+  status: RxStatus;
+  events: DispenseEvent[];
+}
+
+export interface DispenseAction {
+  qty: number;
+  substitute?: string;
+  unavailable?: boolean;
+}
+
+export type OrderType = 'lab' | 'radiology';
+export type OrderStatus = 'fresh' | 'accepted' | 'scheduled' | 'sample' | 'processing' | 'ready' | 'cancelled';
+
+export const ORDER_STATUS: Record<OrderStatus, string> = {
+  fresh: 'جديد',
+  accepted: 'تم القبول',
+  scheduled: 'تم تحديد الموعد',
+  sample: 'تم سحب العينة',
+  processing: 'تحت التنفيذ',
+  ready: 'النتيجة جاهزة',
+  cancelled: 'ملغي',
+};
+
+export function orderFlow(t: OrderType): OrderStatus[] {
+  return t === 'lab'
+    ? ['fresh', 'accepted', 'scheduled', 'sample', 'processing', 'ready']
+    : ['fresh', 'accepted', 'scheduled', 'processing', 'ready'];
+}
+
+/** One structured lab value. */
+export interface ResultRow {
+  test: string;
+  value: string;
+  unit: string;
+  range: string;
+  flag: 'high' | 'low' | 'normal' | 'unknown';
+}
+
+export interface Order {
+  id: string;
+  code: string;
+  type: OrderType;
+  patientId: string;
+  doctorId?: string;
+  facilityId: string;
+  tests: string[];
+  createdAt: number;
+  status: OrderStatus;
+  scheduledAt?: number;
+  rows?: ResultRow[];
+  report?: string;
+  images: string[]; // small JPEG data URLs (demo); files in object storage in production
+  aiAssisted?: boolean;
+  reviewedBy?: string;
+  resultAt?: number;
+}
+
+export type ApplicationStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ProviderApplication {
+  id: string;
+  kind: 'doctor' | FacilityType;
+  name: string;
+  detail: string; // specialty, or facility type
+  governorate: string;
+  city: string;
+  licenseNo: string;
+  documents: string[];
+  submittedAt: number;
+  status: ApplicationStatus;
+  decidedAt?: number;
+  reason?: string;
+}
+
+export interface Plan {
+  id: string;
+  forKind: 'doctor' | 'clinic' | FacilityType;
+  name: string;
+  monthly: number;
+  yearly: number;
+  trialDays: number;
+}
+
+export type SubStatus = 'trial' | 'active' | 'overdue' | 'cancelled';
+
+export interface Subscription {
+  id: string;
+  subscriber: string;
+  kind: Plan['forKind'];
+  planId: string;
+  status: SubStatus;
+  since: number;
+  renewsAt: number;
+}
+
+export interface Complaint {
+  id: string;
+  from: string;
+  about: string;
+  text: string;
+  at: number;
+  status: 'open' | 'in_progress' | 'closed';
+}
+
+export interface AuditEntry {
+  at: number;
+  actor: string;
+  action: string;
+  patientId?: string;
+}
+
+export interface State {
+  version: number;
+  seq: number;
+  accounts: Account[];
+  patients: Patient[];
+  doctors: Doctor[];
+  facilities: Facility[];
+  appointments: Appointment[];
+  consents: Consent[];
+  encounters: Encounter[];
+  prescriptions: Prescription[];
+  orders: Order[];
+  stock: Record<string, Record<string, boolean>>; // facilityId -> drugId -> available
+  applications: ProviderApplication[];
+  plans: Plan[];
+  subscriptions: Subscription[];
+  complaints: Complaint[];
+  audit: AuditEntry[];
+}
