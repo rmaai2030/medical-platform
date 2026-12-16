@@ -21,3 +21,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # Cairo (SIL Open Font License): bundled so Arabic renders on every device and on the web.
+  # Download it once with: bash tool/fetch_fonts.sh
+  fonts:
+    - family: Cairo
+      fonts:
+        - asset: assets/fonts/Cairo.ttf

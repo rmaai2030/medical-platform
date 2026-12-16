@@ -7,7 +7,7 @@ class AppTheme {
 
   static ThemeData light() {
     final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.light);
-    final base = ThemeData(useMaterial3: true, colorScheme: scheme);
+    final base = ThemeData(useMaterial3: true, colorScheme: scheme, fontFamily: 'Cairo');
     return base.copyWith(
       scaffoldBackgroundColor: const Color(0xFFF6F9F9),
       appBarTheme: const AppBarTheme(centerTitle: true),

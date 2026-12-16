@@ -35,13 +35,16 @@ jobs:
       - name: Generate platform folders
         run: |
           if [ ! -d android ]; then
-            flutter create . --project-name medical_app --org com.rmaai.medical --platforms android,ios
+            flutter create . --project-name medical_app --org com.rmaai.medical --platforms android,ios,web
             # Release builds need internet access to reach the API.
             sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' android/app/src/main/AndroidManifest.xml
             # The app label shown under the icon.
             sed -i 's#android:label="medical_app"#android:label="الرعاية الصحية"#' android/app/src/main/AndroidManifest.xml
             rm -f test/widget_test.dart
           fi
+
+      - name: Fetch fonts
+        run: bash tool/fetch_fonts.sh
 
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
@@ -54,6 +57,27 @@ jobs:
         with:
           name: medical-app-demo-apk
           path: mobile/build/app/outputs/flutter-apk/app-release.apk
+
+      # Web version of the demo, opened from a link in any browser.
+      # canvaskit is bundled (no Google CDN at runtime) and <base href> is removed
+      # so the page works from whatever path it is hosted under.
+      - name: Build demo web app
+        run: |
+          flutter build web --release --dart-define=DEMO=true --no-web-resources-cdn
+          sed -i 's#<base href="/">##' build/web/index.html
+
+      - name: Publish web build to the web-demo branch
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd build/web
+          git init -q -b web-demo
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Web demo build from ${{ github.sha }}"
+          git push -f -q "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" web-demo
 
       # A downloadable link for phones: Releases > demo-latest
       - name: Publish demo APK
