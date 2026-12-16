@@ -562,6 +562,9 @@ class SearchIntent {
   final String? gender; // male | female
   final bool fromSymptom;
   final List<String> understood;
+
+  /// Set when the sentence asks for a lab test or a scan rather than a doctor.
+  OrderType? service;
 }
 
 /// A conversation between a patient and a doctor (after a visit) or a pharmacy (about an order).
