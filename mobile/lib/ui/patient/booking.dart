@@ -302,7 +302,11 @@ class _DoctorCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CircleAvatar(radius: 24, child: Text(d.name.replaceFirst('د. ', '').characters.first)),
+              CircleAvatar(
+                radius: 24,
+                backgroundColor: const Color(0xFFD5EEF0),
+                child: Icon(d.gender == 'female' ? Icons.face_3_outlined : Icons.face_outlined, color: const Color(0xFF0B6E77)),
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
