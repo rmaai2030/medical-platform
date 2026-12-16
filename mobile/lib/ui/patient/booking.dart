@@ -208,7 +208,7 @@ class _DoctorCard extends StatelessWidget {
                     Row(children: [
                       Stars(r.avg, size: 16),
                       const SizedBox(width: 4),
-                      Text(r.count == 0 ? 'لا توجد تقييمات' : '${r.avg.toStringAsFixed(1)} (${r.count} تقييم)', style: const TextStyle(fontSize: 12)),
+                      Flexible(child: Text(r.count == 0 ? 'لا توجد تقييمات' : '${r.avg.toStringAsFixed(1)} (${r.count} تقييم)', style: const TextStyle(fontSize: 12))),
                     ]),
                     Text('${d.city} · ${d.clinic} · الكشف ${d.fee} جنيه', style: const TextStyle(fontSize: 13)),
                     Wrap(spacing: 6, runSpacing: 4, children: [
@@ -328,7 +328,7 @@ class _DoctorBookingScreenState extends State<DoctorBookingScreen> {
                   Row(children: [
                     Stars(store.ratingOf(d.id).avg),
                     const SizedBox(width: 6),
-                    Text(store.ratingOf(d.id).count == 0 ? 'لا توجد تقييمات بعد' : '${store.ratingOf(d.id).avg.toStringAsFixed(1)} من 5 · ${store.ratingOf(d.id).count} تقييم'),
+                    Expanded(child: Text(store.ratingOf(d.id).count == 0 ? 'لا توجد تقييمات بعد' : '${store.ratingOf(d.id).avg.toStringAsFixed(1)} من 5 · ${store.ratingOf(d.id).count} تقييم')),
                   ]),
                 ],
               ),
