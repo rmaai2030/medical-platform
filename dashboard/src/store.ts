@@ -234,9 +234,47 @@ export class Store {
     const out: number[] = [];
     for (let m = d.startHour * 60; m + d.slotMinutes <= d.endHour * 60; m += d.slotMinutes) {
       const t = new Date(base.getFullYear(), base.getMonth(), base.getDate(), 0, m).getTime();
-      if (t > now && !taken.has(t)) out.push(t);
+      if (t > now && !taken.has(t) && !d.blocked?.includes(t)) out.push(t);
     }
     return out;
+  }
+
+  isBlocked(doctorId: string, t: number) {
+    return !!this.doctor(doctorId).blocked?.includes(t);
+  }
+
+  /** Close or reopen one slot. A booked slot cannot be closed from here. */
+  toggleSlot(doctorId: string, t: number): boolean {
+    const d = this.doctor(doctorId);
+    const list = d.blocked ?? [];
+    if (list.includes(t)) {
+      d.blocked = list.filter((x) => x !== t);
+      this.log(`فتح موعد ${new Date(t).toLocaleString('ar-EG')}`);
+      this.changed();
+      return false;
+    }
+    if (t <= Date.now()) throw new RuleError('الموعد ده فات وقته');
+    if (this.state.appointments.some((a) => a.doctorId === doctorId && a.start === t && a.status !== 'cancelled')) {
+      throw new RuleError('الموعد ده محجوز لمريض. لو عايز تلغيه، كلّم المريض أو اقفل اليوم كله');
+    }
+    d.blocked = [...list, t];
+    this.log(`قفل موعد ${new Date(t).toLocaleString('ar-EG')}`);
+    this.changed();
+    return true;
+  }
+
+  /** Close every free slot of a day, or reopen every closed one. */
+  setDayBlocked(doctorId: string, slots: number[], close: boolean) {
+    const d = this.doctor(doctorId);
+    const taken = new Set(this.state.appointments.filter((a) => a.doctorId === doctorId && a.status !== 'cancelled').map((a) => a.start));
+    const now = Date.now();
+    const set = new Set(d.blocked ?? []);
+    for (const t of slots) {
+      if (close && t > now && !taken.has(t)) set.add(t);
+      if (!close) set.delete(t);
+    }
+    d.blocked = [...set];
+    this.changed();
   }
 
   /** Every slot of a day as the patient sees it: free, or already booked. Past slots are left out. */

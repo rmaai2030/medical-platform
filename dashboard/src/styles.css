@@ -113,5 +113,5 @@ button.tl-btn:hover{background:var(--brand-soft)}button.tl-btn:focus-visible{out
 .day{border:1px solid var(--line);border-radius:12px;padding:8px 12px;min-width:120px;background:var(--card);cursor:pointer;text-align:start}
 .day.off{background:var(--bad-bg);color:var(--bad);border-color:transparent}
 .slots{display:flex;gap:6px;flex-wrap:wrap}
-.slot{border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:13.5px}
+.slot{background:none;font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:13.5px}
 .slot.taken{background:var(--line);color:var(--mute);text-decoration:line-through}

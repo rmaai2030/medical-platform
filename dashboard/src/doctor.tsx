@@ -529,16 +529,42 @@ function Schedule() {
           <p className="small mute" style={{ margin: 0 }}>
             {end > start ? `${Math.floor(((end - start) * 60) / slot)} موعد في اليوم` : 'ساعة النهاية لازم تكون بعد البداية'} · السعر الحالي {money(d.fee)}
           </p>
-          <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={!dirty} onClick={save}>حفظ المواعيد</button>
+          <div className="row">
+            <button className="btn primary" disabled={!dirty} onClick={save}>حفظ المواعيد</button>
+            {!dirty && <span className="small mute">الزرار بيشتغل لما تغيّر حاجة فوق (الأيام أو الساعات أو المدة أو السعر).</span>}
+          </div>
         </div>
         <div className="card stack">
           <div className="spread"><h3>كما يراها المريض: {fmtDay(pick)}</h3><Chip tone="info">{free.size} موعد متاح</Chip></div>
           {!store.isWorkingDay(doctorId, pick) ? <div className="alert warn">العيادة مغلقة في هذا اليوم، ولا يظهر للمريض أي موعد.</div> : (
-            <div className="slots">
-              {allSlots(pick).map((t) => <span key={t} className={`slot ${free.has(t) ? '' : 'taken'}`}>{fmtTime(t)}</span>)}
-            </div>
+            <>
+              <div className="slots">
+                {allSlots(pick).map((t) => {
+                  const blocked = store.isBlocked(doctorId, t);
+                  const isBooked = booked(pick).some((a) => a.start === t);
+                  const past = t <= Date.now();
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      className={`slot ${free.has(t) ? '' : 'taken'}`}
+                      disabled={past || isBooked}
+                      title={past ? 'فات وقته' : isBooked ? 'محجوز لمريض' : blocked ? 'مقفول: اضغط لفتحه' : 'متاح: اضغط لقفله'}
+                      style={blocked ? { background: 'var(--bad-bg, #FCE1DE)', color: '#9B2C20', textDecoration: 'none', cursor: 'pointer' } : { cursor: past || isBooked ? 'default' : 'pointer' }}
+                      onClick={() => guarded(() => { const closed = store.toggleSlot(doctorId, t); toast(closed ? `اتقفل موعد ${fmtTime(t)}` : `اتفتح موعد ${fmtTime(t)}`); })}
+                    >
+                      {blocked ? `🔒 ${fmtTime(t)}` : fmtTime(t)}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="row">
+                <button className="btn sm" onClick={() => { store.setDayBlocked(doctorId, allSlots(pick), true); toast('اتقفلت كل المواعيد الفاضية في اليوم ده'); }}>اقفل كل الفاضي</button>
+                <button className="btn sm" onClick={() => { store.setDayBlocked(doctorId, allSlots(pick), false); toast('اتفتحت المواعيد المقفولة'); }}>افتح المقفول</button>
+              </div>
+            </>
           )}
-          <p className="small mute" style={{ margin: 0 }}>المشطوب: محجوز أو فات وقته.</p>
+          <p className="small mute" style={{ margin: 0 }}>اضغط على أي موعد فاضي علشان تقفله (🔒)، واضغط تاني علشان تفتحه. المشطوب: محجوز أو فات وقته.</p>
         </div>
       </div>
       <div className="card stack">

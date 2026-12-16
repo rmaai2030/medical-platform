@@ -50,6 +50,7 @@ export interface Doctor {
   endHour: number;
   offDays: number[]; // weekly days off: 0 = Sunday … 6 = Saturday (JS getDay)
   daysOff: number[]; // specific closed dates, as the start of that day (ms)
+  blocked?: number[]; // single slots the doctor closed (start time, ms)
 }
 
 export type FacilityType = 'pharmacy' | 'lab' | 'radiology';

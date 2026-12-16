@@ -302,3 +302,21 @@ describe('second round', () => {
     expect(s.packagesOf('lab-1')).toHaveLength(3);
   });
 });
+
+describe('closing single slots', () => {
+  it('a closed slot disappears for patients, a booked one cannot be closed', () => {
+    const s = new Store(false);
+    s.login('acc-doc1');
+    let day = Date.now() + 2 * 86_400_000;
+    while (!s.isWorkingDay('doc-1', day)) day += 86_400_000;
+    const [a, b] = s.freeSlots('doc-1', day);
+    expect(s.toggleSlot('doc-1', a)).toBe(true);
+    expect(s.freeSlots('doc-1', day)).not.toContain(a);
+    expect(s.slotsView('doc-1', day).find((x) => x.at === a)!.free).toBe(false);
+    expect(s.toggleSlot('doc-1', a)).toBe(false);
+    expect(s.freeSlots('doc-1', day)).toContain(a);
+    s.login('acc-pat1');
+    s.book('pat-1', 'doc-1', b);
+    expect(() => s.toggleSlot('doc-1', b)).toThrow();
+  });
+});
