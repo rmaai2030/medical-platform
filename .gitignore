@@ -1,0 +1,28 @@
+# Dependencies and builds
+node_modules/
+dist/
+build/
+coverage/
+
+# Secrets: never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+google-services.json
+GoogleService-Info.plist
+
+# Real data must never be in the repository
+*.sql.gz
+*.dump
+data/
+exports/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.log
