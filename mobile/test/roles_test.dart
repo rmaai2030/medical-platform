@@ -19,6 +19,16 @@ Future<ClinicStore> _startApp(WidgetTester tester) async {
 }
 
 /// Taps a widget, scrolling the front screen's list down to it first if it is not built yet.
+/// Scrolls the screen's list until [f] is built and visible.
+Future<void> _show(WidgetTester tester, Finder f) async {
+  if (f.evaluate().isEmpty) {
+    final list = find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(f, 200, scrollable: list);
+  }
+  await tester.ensureVisible(f);
+  await tester.pumpAndSettle();
+}
+
 Future<void> _tap(WidgetTester tester, Finder f) async {
   if (f.evaluate().isEmpty) {
     final list = find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first;
@@ -75,6 +85,7 @@ void main() {
     await _loginAs(tester, '+201000000010');
     await _tap(tester, find.text('أحمد محمود عبد الله').first);
     expect(find.textContaining('حساسية: بنسلين'), findsOneWidget);
+    await _show(tester, find.byKey(const Key('diagnosis')));
     await tester.enterText(find.byKey(const Key('diagnosis')), 'التهاب حلق');
 
     // Augmentin is a penicillin: the doctor is warned and drops it.
@@ -137,6 +148,33 @@ void main() {
     await _tap(tester, find.byKey(const Key('tile-results')));
     await _tap(tester, find.byKey(Key('order-${order.id}')));
     expect(find.text('الهيموجلوبين 12.1 جم/دل'), findsOneWidget);
+    await _close(tester);
+  });
+
+  testWidgets('a patient walks into the lab: found by phone, order opened at the desk', (tester) async {
+    final store = await _startApp(tester);
+    await _loginAs(tester, '+201000000030');
+    await _tap(tester, find.byKey(const Key('walk-in')));
+    await tester.enterText(find.byKey(const Key('walkin-query')), '01000000003');
+    await _tap(tester, find.byKey(const Key('walkin-search')));
+    expect(find.byKey(const Key('walkin-found')), findsOneWidget);
+    expect(find.textContaining('لسه ما دخلش التطبيق'), findsOneWidget);
+    await _tap(tester, find.text('سكر صائم'));
+    await _tap(tester, find.text('افتح الطلب وابدأ'));
+    final o = store.ordersOfPatient('pat-3').single;
+    expect(o.notes, contains('حضر'));
+    expect(find.text(o.code), findsOneWidget);
+    await _close(tester);
+  });
+
+  testWidgets('smart search understands the sentence and offers the nearest slot', (tester) async {
+    await _startApp(tester);
+    await _loginAs(tester, '+201000000002');
+    await _tap(tester, find.byKey(const Key('tile-book')));
+    await tester.enterText(find.byKey(const Key('smart-search')), 'دكتور باطنة أقرب موعد');
+    await _tap(tester, find.byKey(const Key('smart-go')));
+    expect(find.byKey(const Key('understood')), findsOneWidget);
+    expect(find.text('التخصص: باطنة'), findsOneWidget);
     await _close(tester);
   });
 }
