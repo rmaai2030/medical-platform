@@ -35,6 +35,19 @@ void main() {
     expect(() => s.book('pat-1', 'doc-1', slots.first), throwsStateError);
   });
 
+  test('booked slots show as taken and the nearest free slot is suggested', () {
+    var day = DateTime.now().add(const Duration(days: 1));
+    day = DateTime(day.year, day.month, day.day);
+    if (day.weekday == DateTime.friday) day = DateTime(day.year, day.month, day.day + 1);
+    final slots = s.freeSlots('doc-1', day);
+    s.book('pat-2', 'doc-1', slots.first);
+    final view = s.slotsView('doc-1', day);
+    expect(view.firstWhere((v) => v.at == slots.first).free, isFalse);
+    expect(view.where((v) => v.free).length, slots.length - 1);
+    expect(s.nextFree('doc-1', slots.first), slots[1]);
+    expect(() => s.book('pat-1', 'doc-1', slots.first), throwsStateError);
+  });
+
   test('a doctor opens a file only through an appointment or a past visit', () {
     expect(s.doctorMayOpen('doc-1', 'pat-1'), isTrue);
     expect(s.doctorMayOpen('doc-3', 'pat-1'), isFalse);

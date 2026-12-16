@@ -79,9 +79,38 @@ class ClinicStore extends ChangeNotifier {
     return out;
   }
 
+  /// Every coming slot of a day as the patient sees it: free, or already booked.
+  List<({DateTime at, bool free})> slotsView(String doctorId, DateTime day) {
+    final d = doctor(doctorId);
+    if (!d.workDays.contains(day.weekday)) return const [];
+    final free = freeSlots(doctorId, day).toSet();
+    final now = DateTime.now();
+    final out = <({DateTime at, bool free})>[];
+    var t = DateTime(day.year, day.month, day.day, d.startHour);
+    final end = DateTime(day.year, day.month, day.day, d.endHour);
+    while (t.isBefore(end)) {
+      if (t.isAfter(now)) out.add((at: t, free: free.contains(t)));
+      t = t.add(Duration(minutes: d.slotMinutes));
+    }
+    return out;
+  }
+
+  /// The nearest free slot at or after [from], within 30 days.
+  DateTime? nextFree(String doctorId, DateTime from) {
+    for (var i = 0; i < 30; i++) {
+      final day = DateTime(from.year, from.month, from.day + i);
+      for (final s in freeSlots(doctorId, day)) {
+        if (!s.isBefore(from)) return s;
+      }
+    }
+    return null;
+  }
+
+  /// Books a slot. If another patient took it a moment earlier, it is refused,
+  /// and the screen offers the nearest free slot instead.
   Appointment book(String patientId, String doctorId, DateTime start) {
     final clash = appointments.any((a) => a.doctorId == doctorId && a.start == start && a.status != ApptStatus.cancelled);
-    if (clash) throw StateError('هذا الموعد اتحجز. اختر موعداً آخر');
+    if (clash) throw StateError('الموعد ده اتحجز حالاً. اختر موعداً آخر');
     final a = Appointment(id: _id('apt'), patientId: patientId, doctorId: doctorId, start: start);
     appointments.add(a);
     notifyListeners();

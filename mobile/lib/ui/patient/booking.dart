@@ -63,23 +63,62 @@ class DoctorBookingScreen extends StatefulWidget {
 }
 
 class _DoctorBookingScreenState extends State<DoctorBookingScreen> {
-  late DateTime _day;
+  DateTime? _day;
   DateTime? _slot;
 
-  @override
-  void initState() {
-    super.initState();
+  List<DateTime> _days() {
     final n = DateTime.now();
-    _day = DateTime(n.year, n.month, n.day);
+    return List.generate(14, (i) => DateTime(n.year, n.month, n.day + i));
+  }
+
+  DateTime _dayOf(DateTime t) => DateTime(t.year, t.month, t.day);
+
+  void _confirm(DateTime at) {
+    final store = ClinicScope.of(context);
+    final d = store.doctor(widget.doctorId);
+    final patientId = currentAccount(context).patientId!;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    try {
+      store.book(patientId, d.id, at);
+      navigator.popUntil((r) => r.isFirst);
+      messenger.showSnackBar(SnackBar(content: Text('تم حجز موعدك ${fmtDayTime(at)} مع ${d.name}')));
+    } on StateError catch (e) {
+      final next = store.nextFree(d.id, at);
+      setState(() => _slot = null);
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('الموعد اتحجز'),
+          content: Text(next == null ? '${e.message}\nلا توجد مواعيد متاحة قريباً.' : '${e.message}\nأقرب موعد متاح: ${fmtDayTime(next)}'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('اختار موعد تاني')),
+            if (next != null)
+              FilledButton(
+                key: const Key('book-suggested'),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _confirm(next);
+                },
+                child: const Text('احجزه'),
+              ),
+          ],
+        ),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final store = ClinicScope.of(context);
     final d = store.doctor(widget.doctorId);
-    final start = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
-    final dayOptions = List.generate(7, (i) => DateTime(start.year, start.month, start.day + i));
-    final slots = store.freeSlots(d.id, _day);
+    final days = _days();
+    final day = _day ?? days.firstWhere((x) => store.freeSlots(d.id, x).isNotEmpty, orElse: () => days.first);
+    final view = store.slotsView(d.id, day);
+    final working = d.workDays.contains(day.weekday);
+    final freeCount = view.where((v) => v.free).length;
+    final next = (!working || freeCount == 0) ? store.nextFree(d.id, DateTime(day.year, day.month, day.day + 1)) : null;
+    final theme = Theme.of(context);
 
     return Scaffold(
       appBar: AppBar(title: Text(d.name)),
@@ -96,25 +135,37 @@ class _DoctorBookingScreenState extends State<DoctorBookingScreen> {
                   InfoRow('العيادة', d.clinic),
                   InfoRow('العنوان', '${d.address} (${d.governorate})'),
                   InfoRow('سعر الكشف', '${d.fee} جنيه، يُدفع في العيادة'),
-                  InfoRow('المواعيد', 'من ${fmtTime(DateTime(2000, 1, 1, d.startHour))} إلى ${fmtTime(DateTime(2000, 1, 1, d.endHour))}، عدا الجمعة'),
                 ],
               ),
             ),
           ),
           const SectionTitle('اختر اليوم'),
           SizedBox(
-            height: 44,
+            height: 64,
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: [
-                for (final day in dayOptions)
+                for (final x in days)
                   Padding(
                     padding: const EdgeInsetsDirectional.only(end: 8),
                     child: ChoiceChip(
-                      label: Text(fmtDay(day)),
-                      selected: day == _day,
+                      label: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(fmtDay(x)),
+                          Text(
+                            !d.workDays.contains(x.weekday)
+                                ? 'مغلق'
+                                : store.freeSlots(d.id, x).isEmpty
+                                    ? 'كامل العدد'
+                                    : '${store.freeSlots(d.id, x).length} متاح',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ],
+                      ),
+                      selected: x == day,
                       onSelected: (_) => setState(() {
-                        _day = day;
+                        _day = x;
                         _slot = null;
                       }),
                     ),
@@ -122,40 +173,61 @@ class _DoctorBookingScreenState extends State<DoctorBookingScreen> {
               ],
             ),
           ),
-          const SectionTitle('المواعيد المتاحة'),
-          if (slots.isEmpty)
-            const EmptyNote('لا توجد مواعيد متاحة في هذا اليوم. جرّب يوماً آخر.')
-          else
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final s in slots)
-                  ChoiceChip(
-                    key: Key('slot-${s.hour}-${s.minute}'),
-                    label: Text(fmtTime(s)),
-                    selected: s == _slot,
-                    onSelected: (_) => setState(() => _slot = s),
-                  ),
-              ],
+          SectionTitle('المواعيد – ${fmtDay(day)}'),
+          if (!working)
+            const EmptyNote('العيادة مغلقة في هذا اليوم.')
+          else if (view.isEmpty)
+            const EmptyNote('انتهت مواعيد هذا اليوم.')
+          else if (freeCount == 0)
+            const EmptyNote('كل مواعيد هذا اليوم محجوزة.'),
+          if (next != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: FilledButton.tonal(
+                key: const Key('nearest-slot'),
+                onPressed: () => setState(() {
+                  _day = _dayOf(next);
+                  _slot = next;
+                }),
+                child: Text('أقرب موعد متاح: ${fmtDayTime(next)}'),
+              ),
             ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final v in view)
+                ChoiceChip(
+                  key: Key('slot-${v.at.hour}-${v.at.minute}'),
+                  label: Text(
+                    v.free ? fmtTime(v.at) : '${fmtTime(v.at)} · محجوز',
+                    style: v.free ? null : TextStyle(decoration: TextDecoration.lineThrough, color: theme.disabledColor),
+                  ),
+                  selected: v.at == _slot,
+                  onSelected: v.free ? (_) => setState(() => _slot = v.at) : null,
+                ),
+            ],
+          ),
+          if (view.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text('المواعيد المشطوبة محجوزة لمرضى آخرين.', style: theme.textTheme.bodySmall)),
           const SizedBox(height: 24),
           SizedBox(
             height: 56,
             child: FilledButton(
               key: const Key('confirm-booking'),
-              onPressed: _slot == null
-                  ? null
-                  : () {
-                      final patientId = currentAccount(context).patientId!;
-                      runGuarded(context, () {
-                        store.book(patientId, d.id, _slot!);
-                        Navigator.of(context).popUntil((r) => r.isFirst);
-                      }, success: 'تم حجز موعدك ${fmtDayTime(_slot!)} مع ${d.name}');
-                    },
-              child: Text(_slot == null ? 'اختر موعداً' : 'تأكيد الحجز ${fmtTime(_slot!)}'),
+              onPressed: _slot == null ? null : () => _confirm(_slot!),
+              child: Text(_slot == null ? 'اختر موعداً' : 'تأكيد الحجز ${fmtDayTime(_slot!)}'),
             ),
           ),
+          if (_slot != null)
+            TextButton(
+              key: const Key('simulate-taken'),
+              onPressed: () {
+                final other = store.patients.values.firstWhere((p) => p.id != currentAccount(context).patientId);
+                store.book(other.id, d.id, _slot!);
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('محاكاة: مريض تاني حجز الموعد ده. اضغط تأكيد الحجز وشوف اللي هيحصل')));
+              },
+              child: const Text('للتجربة: خلّي مريض تاني يحجز الموعد ده قبلك'),
+            ),
         ],
       ),
     );
