@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { aiErrorText, extractLabValues, getSample, makeSampleReport, namesMatch } from './ai';
 import { ProviderAds } from './ads';
 import { ResultView } from './doctor';
-import { LAB_PRICES, LAB_TESTS, RADIOLOGY_TESTS } from './seed';
+import { LAB_TESTS, RADIOLOGY_TESTS } from './seed';
 import type { Order, OrderStatus, ResultRow } from './types';
 import { ORDER_STATUS, orderFlow } from './types';
 import type { Page } from './App';
@@ -11,7 +11,7 @@ import { Bars, Chip, Empty, Info, Kpi, Modal, OrderChip, fmtDay, fmtDayTime, gua
 export function centerPages(type: 'lab' | 'radiology'): Page[] {
   return [
     { id: 'orders', label: 'الطلبات', icon: 'list', render: () => <Orders type={type} /> },
-    { id: 'catalog', label: type === 'lab' ? 'التحاليل والأسعار' : 'أنواع الأشعة', icon: 'box', render: () => <Catalog type={type} /> },
+    { id: 'catalog', label: type === 'lab' ? 'التحاليل والأسعار' : 'الأشعة والأسعار', icon: 'box', render: () => <Catalog type={type} /> },
     { id: 'reports', label: 'التقارير', icon: 'chart', render: () => <Reports /> },
     { id: 'ads', label: 'الإعلانات', icon: 'msg', render: () => <ProviderAds /> },
   ];
@@ -346,7 +346,7 @@ function Catalog({ type }: { type: 'lab' | 'radiology' }) {
               <div key={p.id} className="card flat stack" style={{ gap: 4 }}>
                 <div className="spread"><b>{p.name}</b><b>{money(p.price)}</b></div>
                 <span className="small">{p.tests.join('، ')}</span>
-                <span className="small mute">بدون الباقة: {money(p.tests.reduce((s, t) => s + (LAB_PRICES[t] ?? 0), 0))}</span>
+                <span className="small mute">بدون الباقة: {money(p.tests.reduce((s, t) => s + store.priceOf(facilityId, t).price, 0))}</span>
                 <button className="btn sm danger" style={{ alignSelf: 'flex-start' }} onClick={() => store.removePackage(p.id)}>حذف</button>
               </div>
             ))}
@@ -368,18 +368,7 @@ function Catalog({ type }: { type: 'lab' | 'radiology' }) {
           </div>
         </>
       )}
-      <h1>{type === 'lab' ? 'التحاليل والأسعار' : 'أنواع الأشعة'}</h1>
-      <p className="mute" style={{ margin: 0 }}>الأسعار للعرض على المريض فقط؛ الدفع يتم في المكان، ولا تحصيل داخل المنصة. الأسعار هنا وهمية للتجربة.</p>
-      <div className="card flat scroll">
-        <table>
-          <thead><tr><th>الاسم</th>{type === 'lab' && <><th>السعر</th><th>مدة النتيجة</th></>}{type === 'radiology' && <th>التحضير</th>}</tr></thead>
-          <tbody>
-            {type === 'lab'
-              ? LAB_TESTS.map((t) => <tr key={t}><td>{t}</td><td>{money(LAB_PRICES[t])}</td><td>{['فيتامين د', 'هرمون الغدة الدرقية TSH'].includes(t) ? '24 ساعة' : 'نفس اليوم'}</td></tr>)
-              : RADIOLOGY_TESTS.map((t) => <tr key={t}><td>{t}</td><td>{t.includes('سونار') ? 'صيام 6 ساعات ومثانة ممتلئة' : t.includes('مقطعية') || t.includes('رنين') ? 'إحضار الأشعات السابقة' : 'لا يوجد'}</td></tr>)}
-          </tbody>
-        </table>
-      </div>
+      <PriceTable type={type} facilityId={facilityId} />
     </>
   );
 }
@@ -465,5 +454,60 @@ function WalkIn({ type, onClose, onOpen }: { type: 'lab' | 'radiology'; onClose:
         <div className="small mute">آخر رسالة (محاكاة): {store.state.sms[0].text}</div>
       )}
     </Modal>
+  );
+}
+
+const TURNAROUNDS = ['خلال ساعتين', 'نفس اليوم', '24 ساعة', '48 ساعة', '3 أيام', 'أسبوع'];
+const PREP: (t: string) => string = (t) =>
+  t.includes('سونار') ? 'صيام 6 ساعات ومثانة ممتلئة' : t.includes('مقطعية') || t.includes('رنين') ? 'إحضار الأشعات السابقة' : 'لا يوجد';
+
+/** The lab or center edits its own prices here; patients see them before booking. */
+function PriceTable({ type, facilityId }: { type: 'lab' | 'radiology'; facilityId: string }) {
+  const store = useStore();
+  const tests = type === 'lab' ? LAB_TESTS : RADIOLOGY_TESTS;
+  const [draft, setDraft] = useState<Record<string, { price: string; turnaround: string }>>({});
+  const current = (t: string) => store.priceOf(facilityId, t);
+  const value = (t: string) => draft[t] ?? { price: String(current(t).price), turnaround: current(t).turnaround };
+  const changed = Object.entries(draft).filter(([t, v]) => Number(v.price) !== current(t).price || v.turnaround !== current(t).turnaround);
+  const save = () => {
+    const changes = Object.fromEntries(changed.map(([t, v]) => [t, { price: Number(v.price), turnaround: v.turnaround }]));
+    if (guarded(() => store.setPrices(facilityId, changes), `اتحفظت ${changed.length} ${changed.length === 1 ? 'سعر' : 'أسعار'} وظهرت للمرضى`)) setDraft({});
+  };
+  return (
+    <>
+      <h1>{type === 'lab' ? 'التحاليل والأسعار' : 'الأشعة والأسعار'}</h1>
+      <p className="mute" style={{ margin: 0 }}>عدّل السعر أو مدة النتيجة في الجدول، واضغط «حفظ الأسعار». الأسعار بتظهر للمريض قبل الحجز، والدفع في المكان، ولا تحصيل داخل المنصة.</p>
+      <div className="card flat scroll">
+        <table>
+          <thead><tr><th>الاسم</th><th>السعر (ج.م)</th><th>{type === 'lab' ? 'مدة النتيجة' : 'مدة التقرير'}</th>{type === 'radiology' && <th>التحضير</th>}</tr></thead>
+          <tbody>
+            {tests.map((t) => {
+              const v = value(t);
+              const dirty = Number(v.price) !== current(t).price || v.turnaround !== current(t).turnaround;
+              return (
+                <tr key={t} style={dirty ? { background: 'var(--warn-bg, #FFF4D6)' } : undefined}>
+                  <td>{t}</td>
+                  <td>
+                    <input type="number" min={0} step={5} dir="ltr" value={v.price} aria-label={`سعر ${t}`} style={{ maxWidth: 120 }}
+                      onChange={(e) => setDraft({ ...draft, [t]: { ...v, price: e.target.value } })} />
+                  </td>
+                  <td>
+                    <select value={v.turnaround} aria-label={`مدة ${t}`} style={{ maxWidth: 150 }} onChange={(e) => setDraft({ ...draft, [t]: { ...v, turnaround: e.target.value } })}>
+                      {[...new Set([v.turnaround, ...TURNAROUNDS])].map((x) => <option key={x}>{x}</option>)}
+                    </select>
+                  </td>
+                  {type === 'radiology' && <td className="small">{PREP(t)}</td>}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="row">
+        <button className="btn primary" disabled={!changed.length} onClick={save}>حفظ الأسعار{changed.length ? ` (${changed.length})` : ''}</button>
+        {changed.length > 0 && <button className="btn" onClick={() => setDraft({})}>تراجع</button>}
+        {!changed.length && <span className="small mute">غيّر أي سعر في الجدول وبعدين احفظ.</span>}
+      </div>
+    </>
   );
 }

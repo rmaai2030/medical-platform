@@ -320,3 +320,35 @@ describe('closing single slots', () => {
     expect(() => s.toggleSlot('doc-1', b)).toThrow();
   });
 });
+
+describe('price list', () => {
+  it('a lab sets its own prices; others keep the defaults', () => {
+    const s = new Store(false);
+    const before = s.priceOf('lab-1', 'سكر صائم').price;
+    s.setPrices('lab-1', { 'سكر صائم': { price: 55, turnaround: 'خلال ساعتين' } });
+    expect(s.priceOf('lab-1', 'سكر صائم')).toEqual({ price: 55, turnaround: 'خلال ساعتين' });
+    expect(s.priceOf('lab-2', 'سكر صائم').price).toBe(before);
+    expect(() => s.setPrices('lab-1', { 'سكر صائم': { price: -1, turnaround: 'نفس اليوم' } })).toThrow();
+    expect(s.priceOf('rad-1', 'إيكو على القلب').price).toBe(500);
+  });
+});
+
+describe('clinic assistant', () => {
+  it('the doctor adds an assistant who books and receives, but cannot write a visit', () => {
+    const s = new Store(false);
+    s.login('acc-doc1');
+    const acc = s.addAssistant('doc-1', 'ريم سعيد', '01000000077');
+    expect(s.assistantsOf('doc-1').map((a) => a.id)).toContain(acc.id);
+    expect(() => s.addAssistant('doc-1', 'ريم سعيد', '01000000077')).toThrow();
+    s.login('acc-asst1');
+    expect(() => s.addAssistant('doc-1', 'حد تاني', '01000000078')).toThrow();
+    let day = Date.now() + 86_400_000;
+    while (!s.isWorkingDay('doc-1', day) || !s.freeSlots('doc-1', day).length) day += 86_400_000;
+    const a = s.bookForPatient('pat-5', s.freeSlots('doc-1', day)[0]);
+    expect(a.doctorId).toBe('doc-1');
+    expect(() => s.finishVisit({ doctorId: 'doc-1', patientId: 'pat-5', appointmentId: a.id, complaint: 'x', diagnosis: 'y', items: [] })).toThrow();
+    s.login('acc-doc1');
+    s.removeAssistant(acc.id);
+    expect(s.assistantsOf('doc-1').map((x) => x.id)).not.toContain(acc.id);
+  });
+});

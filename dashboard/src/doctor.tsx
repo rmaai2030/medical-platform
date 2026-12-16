@@ -1,5 +1,6 @@
 import { ProviderAds } from './ads';
 import { Inbox } from './messages';
+import { Team } from './assistant';
 import { useMemo, useState } from 'react';
 import { DURATIONS, FREQUENCIES, LAB_TESTS, RADIOLOGY_TESTS } from './seed';
 import type { Drug, Order, Patient, Prescription, RxItem } from './types';
@@ -19,6 +20,7 @@ export function doctorPages(): Page[] {
     { id: 'rx', label: 'الروشتات', icon: 'rx', render: () => <Prescriptions /> },
     { id: 'orders', label: 'التحاليل والأشعة', icon: 'flask', render: () => <MyOrders /> },
     { id: 'reports', label: 'التقارير', icon: 'chart', render: () => <Reports /> },
+    { id: 'team', label: 'فريق العيادة', icon: 'users', render: () => <Team /> },
     { id: 'ads', label: 'الإعلانات', icon: 'msg', render: () => <ProviderAds /> },
   ];
 }
@@ -34,7 +36,7 @@ function DoctorInbox() {
 }
 
 /** A patient at the clinic without a booking: found by phone or Patient ID, or registered. */
-function ClinicWalkIn({ onClose, onOpen }: { onClose: () => void; onOpen: (patientId: string, apptId: string) => void }) {
+export function ClinicWalkIn({ onClose, onOpen, action = 'ضيفه للانتظار وابدأ الكشف' }: { onClose: () => void; onOpen: (patientId: string, apptId: string) => void; action?: string }) {
   const store = useStore();
   const doctorId = useDoctorId();
   const [q, setQ] = useState('');
@@ -65,7 +67,7 @@ function ClinicWalkIn({ onClose, onOpen }: { onClose: () => void; onOpen: (patie
         </div>
       )}
       {p && (
-        <button className="btn primary" onClick={() => { const a = store.clinicWalkIn(doctorId, p.id); onOpen(p.id, a.id); }}>ضيفه للانتظار وابدأ الكشف</button>
+        <button className="btn primary" onClick={() => { const a = store.clinicWalkIn(doctorId, p.id); onOpen(p.id, a.id); }}>{action}</button>
       )}
     </Modal>
   );
@@ -472,7 +474,7 @@ function RxDetail({ rx }: { rx: Prescription }) {
 const WEEK = [6, 0, 1, 2, 3, 4, 5]; // Saturday first, as Egyptian clinics count the week
 const DAY_NAME = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
-function Schedule() {
+export function Schedule() {
   const store = useStore();
   const doctorId = useDoctorId();
   const d = store.doctor(doctorId);

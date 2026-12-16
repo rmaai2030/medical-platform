@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { adminPages } from './admin';
 import { doctorPages } from './doctor';
+import { assistantPages } from './assistant';
 import { centerPages } from './lab';
 import { patientPages } from './patient';
 import { pharmacyPages } from './pharmacy';
@@ -24,6 +25,7 @@ function pagesFor(role: Role): Page[] {
   switch (role) {
     case 'patient': return patientPages();
     case 'doctor': return doctorPages();
+    case 'assistant': return assistantPages();
     case 'pharmacy': return pharmacyPages();
     case 'lab': return centerPages('lab');
     case 'radiology': return centerPages('radiology');
@@ -46,6 +48,7 @@ export default function App() {
 const ROLE_INFO: Record<Role, { icon: IconName; text: string }> = {
   patient: { icon: 'phone', text: 'تجربة الحجز كمريض على نفس البيانات: المواعيد المتاحة والمحجوزة وأقرب موعد' },
   doctor: { icon: 'steth', text: 'مواعيد اليوم، الكشف، الروشتة الذكية، طلب التحاليل والأشعة' },
+  assistant: { icon: 'calendar', text: 'استقبال العيادة: الحجز بالتليفون، تسجيل الوصول، نداء الدور، تنظيم المواعيد. بدون اطلاع على الملف الطبي' },
   pharmacy: { icon: 'rx', text: 'فتح الروشتة بالرقم أو الـ QR، الصرف الكامل أو الجزئي، البدائل، المخزون' },
   lab: { icon: 'flask', text: 'استلام الطلبات، مراحل العينة، قراءة صورة النتيجة بالذكاء الاصطناعي' },
   radiology: { icon: 'scan', text: 'استلام الطلبات، المواعيد، التقرير وإرفاق الصور' },

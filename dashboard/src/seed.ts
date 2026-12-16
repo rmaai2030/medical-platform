@@ -36,6 +36,15 @@ export const LAB_TESTS = [
   'فيتامين د',
 ];
 
+/** Demo prices for scans; each center can change its own. */
+export const RAD_PRICES: Record<string, number> = {
+  'أشعة عادية على الصدر': 150,
+  'سونار على البطن والحوض': 300,
+  'أشعة مقطعية على المخ': 900,
+  'رنين مغناطيسي على الركبة': 1500,
+  'إيكو على القلب': 500,
+};
+
 export const LAB_PRICES: Record<string, number> = {
   'صورة دم كاملة CBC': 120,
   'سكر صائم': 40,
@@ -68,10 +77,11 @@ export function seedState(now = Date.now(), code: (prefix: string) => string): S
   const at = (days: number, hour = 0, minute = 0) => today + days * DAY + hour * 3_600_000 + minute * 60_000;
 
   const s: State = {
-    version: 5,
+    version: 6,
     seq: 100,
     accounts: [
       { id: 'acc-doc1', phone: '+201000000010', role: 'doctor', name: 'د. سامح عبد الرحمن', doctorId: 'doc-1' },
+      { id: 'acc-asst1', phone: '+201000000012', role: 'assistant', name: 'نهى إبراهيم (مساعدة د. سامح)', doctorId: 'doc-1' },
       { id: 'acc-doc2', phone: '+201000000011', role: 'doctor', name: 'د. هالة فوزي', doctorId: 'doc-2' },
       { id: 'acc-ph1', phone: '+201000000020', role: 'pharmacy', name: 'صيدلية الشفاء', facilityId: 'ph-1' },
       { id: 'acc-lab1', phone: '+201000000030', role: 'lab', name: 'معمل النور للتحاليل', facilityId: 'lab-1' },

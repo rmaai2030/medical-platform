@@ -1,11 +1,12 @@
 // Domain types for the providers' dashboard. Times are epoch milliseconds so the
 // whole state can be saved as JSON.
 
-export type Role = 'patient' | 'doctor' | 'pharmacy' | 'lab' | 'radiology' | 'admin';
+export type Role = 'patient' | 'doctor' | 'assistant' | 'pharmacy' | 'lab' | 'radiology' | 'admin';
 
 export const ROLE_LABEL: Record<Role, string> = {
   patient: 'مريض',
   doctor: 'طبيب',
+  assistant: 'مساعد العيادة',
   pharmacy: 'صيدلية',
   lab: 'معمل تحاليل',
   radiology: 'مركز أشعة',
@@ -387,4 +388,6 @@ export interface State {
   alerts: Alert[];
   packages: LabPackage[];
   shareCodes: { code: string; patientId: string; expiresAt: number; used: boolean }[];
+  /** Each lab's or center's own prices and turnaround, by test name. Missing: the defaults. */
+  priceList?: Record<string, Record<string, { price: number; turnaround: string }>>;
 }

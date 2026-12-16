@@ -1,4 +1,4 @@
-import { DRUGS, seedState } from './seed';
+import { DRUGS, LAB_PRICES, RAD_PRICES, seedState } from './seed';
 import type {
   Account, Appointment, ApptStatus, DispenseAction, Doctor, Drug, Encounter, Order, OrderType, Patient, Prescription,
   Ad, PharmacyOrderStatus, ResultRow, RxItem, State, SubStatus, Thread, Vitals,
@@ -17,7 +17,7 @@ export function toIntl(raw: string): string | null {
   return /^01[0125][0-9]{8}$/.test(d) ? `+2${d}` : null;
 }
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
-const STORAGE_KEY = 'medical-dashboard-demo-v5';
+const STORAGE_KEY = 'medical-dashboard-demo-v6';
 
 /** A rule refused the action. The message is Arabic and safe to show. */
 export class RuleError extends Error {}
@@ -65,7 +65,7 @@ export class Store {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return null;
       const s = JSON.parse(raw) as State;
-      return s.version === 5 ? s : null;
+      return s.version === 6 ? s : null;
     } catch {
       return null;
     }
@@ -376,6 +376,7 @@ export class Store {
     vitals?: Vitals;
     followUpAfterDays?: number;
   }): Encounter {
+    if (this.current?.role === 'assistant') throw new RuleError('الكشف والروشتة للطبيب فقط');
     if (!this.doctorMayOpen(v.doctorId, v.patientId)) throw new RuleError('لا يوجد موعد أو موافقة تسمح بفتح ملف هذا المريض');
     if (!v.diagnosis.trim()) throw new RuleError('اكتب التشخيص أولاً');
     if (v.items.some((i) => this.drug(i.drugId)?.controlled)) {
@@ -694,6 +695,47 @@ export class Store {
     return this.state.ads.filter((a) => a.status === 'approved' && (!a.governorate || a.governorate === governorate));
   }
 
+  // ------------------------------------------------------ clinic team
+
+  assistantsOf(doctorId: string) {
+    return this.state.accounts.filter((a) => a.role === 'assistant' && a.doctorId === doctorId);
+  }
+
+  /**
+   * The doctor adds an assistant who runs the schedule and the waiting room.
+   * The assistant logs in with their own phone; they never see diagnoses,
+   * prescriptions or results, and every action is audited under their name.
+   */
+  addAssistant(doctorId: string, name: string, rawPhone: string): Account {
+    if (this.current?.role !== 'doctor' || this.current.doctorId !== doctorId) throw new RuleError('الطبيب فقط يضيف مساعديه');
+    const phone = toIntl(rawPhone);
+    if (!phone) throw new RuleError('رقم الموبايل غير صحيح');
+    if (name.trim().split(/\s+/).length < 2) throw new RuleError('اكتب الاسم ثنائياً على الأقل');
+    if (this.state.accounts.some((a) => a.phone === phone)) throw new RuleError('الرقم ده مسجل بحساب تاني على المنصة');
+    if (this.assistantsOf(doctorId).length >= 5) throw new RuleError('الحد الأقصى 5 مساعدين');
+    const acc: Account = { id: this.id('acc'), phone, role: 'assistant', name: name.trim(), doctorId };
+    this.state.accounts.push(acc);
+    this.state.sms.unshift({ phone, at: Date.now(), text: `${this.doctor(doctorId).name} أضافك مساعداً في العيادة على المنصة. ادخل برقم موبايلك.` });
+    this.log(`إضافة مساعد: ${acc.name}`);
+    this.changed();
+    return acc;
+  }
+
+  removeAssistant(accountId: string) {
+    const acc = this.state.accounts.find((a) => a.id === accountId);
+    if (!acc || acc.role !== 'assistant' || acc.doctorId !== this.current?.doctorId || this.current?.role !== 'doctor') throw new RuleError('الطبيب فقط يوقف مساعديه');
+    this.state.accounts = this.state.accounts.filter((a) => a.id !== accountId);
+    this.log(`إيقاف المساعد: ${acc.name}`);
+    this.changed();
+  }
+
+  /** The assistant books on the phone for a patient (found or registered first). */
+  bookForPatient(patientId: string, start: number): Appointment {
+    const doctorId = this.current?.doctorId;
+    if (!doctorId || (this.current?.role !== 'assistant' && this.current?.role !== 'doctor')) throw new RuleError('غير مسموح');
+    return this.book(patientId, doctorId, start);
+  }
+
   // ------------------------------------------------------ rx templates
 
   templatesOf(doctorId: string) {
@@ -781,6 +823,31 @@ export class Store {
       for (const r of o.rows) if (r.test.toLowerCase() === test.toLowerCase()) out.push({ value: r.value, unit: r.unit, at: o.resultAt });
     }
     return out.sort((a, b) => b.at - a.at);
+  }
+
+  // ------------------------------------------------------- prices
+
+  priceOf(facilityId: string, test: string): { price: number; turnaround: string } {
+    const own = this.state.priceList?.[facilityId]?.[test];
+    if (own) return own;
+    const lab = test in LAB_PRICES;
+    return {
+      price: lab ? LAB_PRICES[test] : (RAD_PRICES[test] ?? 0),
+      turnaround: lab ? (['فيتامين د', 'هرمون الغدة الدرقية TSH'].includes(test) ? '24 ساعة' : 'نفس اليوم') : 'نفس اليوم',
+    };
+  }
+
+  /** The lab or center sets its own prices; shown to patients, paid at the branch. */
+  setPrices(facilityId: string, changes: Record<string, { price: number; turnaround: string }>) {
+    for (const [test, v] of Object.entries(changes)) {
+      if (!Number.isFinite(v.price) || v.price < 0) throw new RuleError(`سعر غير صحيح: ${test}`);
+      if (v.price > 100_000) throw new RuleError(`السعر كبير جداً: ${test}`);
+    }
+    const list = (this.state.priceList ??= {});
+    const mine = (list[facilityId] ??= {});
+    for (const [test, v] of Object.entries(changes)) mine[test] = { price: Math.round(v.price), turnaround: v.turnaround };
+    this.log(`تعديل أسعار (${Object.keys(changes).length})`);
+    this.changed();
   }
 
   // ------------------------------------------------------- packages
