@@ -10,7 +10,6 @@ class AppTheme {
     final base = ThemeData(useMaterial3: true, colorScheme: scheme);
     return base.copyWith(
       scaffoldBackgroundColor: const Color(0xFFF6F9F9),
-      textTheme: base.textTheme.apply(fontSizeFactor: 1.08),
       appBarTheme: const AppBarTheme(centerTitle: true),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
