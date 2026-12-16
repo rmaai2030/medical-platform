@@ -24,6 +24,19 @@ class ClinicStore extends ChangeNotifier {
   final encounters = <Encounter>[];
   final prescriptions = <Prescription>[];
   final orders = <ServiceOrder>[];
+  final reviews = <Review>[];
+  final refills = <RefillRequest>[];
+  final pharmacyOrders = <PharmacyOrder>[];
+  final consents = <Consent>[];
+  final accessLog = <AccessEntry>[];
+  final notifications = <AppNotification>[];
+  final externalRecords = <ExternalRecord>[];
+  final vitals = <Vital>[];
+  final reminders = <MedReminder>[];
+  final ads = <Ad>[];
+
+  /// Demo stand-in for the SMS provider: what would have been sent.
+  final smsOutbox = <SmsLog>[];
   int _seq = 0;
 
   String _id(String prefix) => '$prefix-${++_seq}';
@@ -108,13 +121,384 @@ class ClinicStore extends ChangeNotifier {
 
   /// Books a slot. If another patient took it a moment earlier, it is refused,
   /// and the screen offers the nearest free slot instead.
-  Appointment book(String patientId, String doctorId, DateTime start) {
+  Appointment book(String patientId, String doctorId, DateTime start, {VisitType type = VisitType.clinic, String address = ''}) {
     final clash = appointments.any((a) => a.doctorId == doctorId && a.start == start && a.status != ApptStatus.cancelled);
     if (clash) throw StateError('الموعد ده اتحجز حالاً. اختر موعداً آخر');
-    final a = Appointment(id: _id('apt'), patientId: patientId, doctorId: doctorId, start: start);
+    final d = doctor(doctorId);
+    if (type == VisitType.home && d.homeFee == null) throw StateError('الطبيب لا يقدم كشفاً منزلياً');
+    if (type == VisitType.phone && d.phoneFee == null) throw StateError('الطبيب لا يقدم استشارة تليفونية');
+    if (type == VisitType.home && address.trim().isEmpty) throw StateError('اكتب العنوان للكشف المنزلي');
+    final a = Appointment(id: _id('apt'), patientId: patientId, doctorId: doctorId, start: start, type: type, address: address.trim());
     appointments.add(a);
+    _notify(patientId, 'تم تأكيد الحجز', '${type.label} مع ${d.name} ${_when(start)}');
     notifyListeners();
     return a;
+  }
+
+  /// Where the patient stands in today's queue: how many are still before them.
+  ({int ahead, int waitMinutes, bool started})? queueOf(String appointmentId) {
+    final a = appointments.firstWhere((x) => x.id == appointmentId);
+    if (a.status != ApptStatus.booked || a.type != VisitType.clinic) return null;
+    final now = DateTime.now();
+    if (!_sameDay(a.start, now)) return null;
+    final d = doctor(a.doctorId);
+    final ahead = appointments
+        .where((x) => x.doctorId == a.doctorId && _sameDay(x.start, now) && x.status == ApptStatus.booked && x.type == VisitType.clinic && x.start.isBefore(a.start))
+        .length;
+    final started = now.hour >= d.startHour;
+    return (ahead: ahead, waitMinutes: ahead * d.slotMinutes, started: started);
+  }
+
+  // --------------------------------------------------------------- reviews
+
+  /// Only a patient whose visit actually happened can rate it, once.
+  void addReview(String appointmentId, String patientId, int stars, String text) {
+    final a = appointments.firstWhere((x) => x.id == appointmentId);
+    if (a.patientId != patientId) throw StateError('لا يمكنك تقييم زيارة ليست لك');
+    if (a.status != ApptStatus.done) throw StateError('التقييم متاح بعد إتمام الزيارة فقط');
+    if (reviews.any((r) => r.appointmentId == appointmentId)) throw StateError('قيّمت هذه الزيارة من قبل');
+    if (stars < 1 || stars > 5) throw StateError('اختر من 1 إلى 5 نجوم');
+    reviews.add(Review(appointmentId: appointmentId, patientId: patientId, doctorId: a.doctorId, stars: stars, text: text.trim(), at: DateTime.now()));
+    notifyListeners();
+  }
+
+  bool reviewed(String appointmentId) => reviews.any((r) => r.appointmentId == appointmentId);
+
+  ({double avg, int count}) ratingOf(String doctorId) {
+    final rs = reviews.where((r) => r.doctorId == doctorId).toList();
+    if (rs.isEmpty) return (avg: 0, count: 0);
+    return (avg: rs.map((r) => r.stars).reduce((a, b) => a + b) / rs.length, count: rs.length);
+  }
+
+  List<Review> reviewsOf(String doctorId) => reviews.where((r) => r.doctorId == doctorId).toList()..sort((a, b) => b.at.compareTo(a.at));
+
+  /// Search with sorting, as the patient sees it.
+  List<Doctor> searchDoctors({String query = '', String? specialty, String? city, String sort = 'rating'}) {
+    final q = query.trim();
+    final list = doctors.values
+        .where((d) => specialty == null || d.specialty == specialty)
+        .where((d) => city == null || d.city == city)
+        .where((d) => q.isEmpty || d.name.contains(q) || d.clinic.contains(q) || d.specialty.contains(q))
+        .toList();
+    final now = DateTime.now();
+    int cmpNext(Doctor a, Doctor b) {
+      final na = nextFree(a.id, now), nb = nextFree(b.id, now);
+      if (na == null) return 1;
+      if (nb == null) return -1;
+      return na.compareTo(nb);
+    }
+
+    switch (sort) {
+      case 'fee':
+        list.sort((a, b) => a.fee.compareTo(b.fee));
+      case 'soonest':
+        list.sort(cmpNext);
+      default:
+        list.sort((a, b) => ratingOf(b.id).avg.compareTo(ratingOf(a.id).avg));
+    }
+    return list;
+  }
+
+  List<String> get cities => doctors.values.map((d) => d.city).toSet().toList()..sort();
+
+  // ---------------------------------------------------------- smart search
+
+  static const _specialtyWords = <String, List<String>>{
+    'باطنة': ['باطنة', 'باطنه', 'باطني', 'معدة', 'معده', 'قولون', 'سكر', 'ضغط', 'كبد'],
+    'أطفال وحديثي الولادة': ['أطفال', 'اطفال', 'طفل', 'ابني', 'بنتي', 'رضيع', 'مولود', 'عيل'],
+    'قلب وأوعية دموية': ['قلب', 'صدر', 'خفقان', 'نهجان', 'شرايين'],
+    'جلدية': ['جلدية', 'جلديه', 'جلد', 'حبوب', 'حب الشباب', 'حكة', 'هرش', 'أكزيما', 'اكزيما', 'شعر'],
+  };
+  // Words that describe a symptom rather than name a specialty.
+  static const _symptomWords = {'معدة', 'معده', 'قولون', 'سكر', 'ضغط', 'كبد', 'ابني', 'بنتي', 'رضيع', 'مولود', 'عيل', 'صدر', 'خفقان', 'نهجان', 'حبوب', 'حب الشباب', 'حكة', 'هرش', 'شعر', 'سخونية', 'سخونيه', 'كحة', 'كحه'};
+
+  /// Reads a sentence like «دكتور باطنة أقرب موعد في المنصورة».
+  /// In the demo this runs on the phone with word rules; in production the
+  /// same contract is served by a language model on the server.
+  SearchIntent understand(String sentence) {
+    final t = sentence.trim();
+    final got = <String>[];
+    String? specialty;
+    var fromSymptom = false;
+    outer:
+    for (final e in _specialtyWords.entries) {
+      for (final w in e.value) {
+        if (t.contains(w)) {
+          specialty = e.key;
+          fromSymptom = _symptomWords.contains(w);
+          break outer;
+        }
+      }
+    }
+    if (specialty == null && RegExp('سخون|كحة|كحه|برد|حرارة').hasMatch(t)) {
+      specialty = RegExp('ابني|بنتي|طفل|عيل').hasMatch(t) ? 'أطفال وحديثي الولادة' : 'باطنة';
+      fromSymptom = true;
+    }
+    if (specialty != null) got.add('التخصص: $specialty');
+    String? city;
+    for (final c in cities) {
+      if (t.contains(c)) city = c;
+    }
+    if (city != null) got.add('المدينة: $city');
+    var type = VisitType.clinic;
+    if (RegExp('منزل|البيت|بيتي').hasMatch(t)) type = VisitType.home;
+    if (RegExp('تليفون|تلفون|مكالمة|اونلاين|أونلاين').hasMatch(t)) type = VisitType.phone;
+    if (type != VisitType.clinic) got.add(type.label);
+    var sort = 'rating';
+    if (RegExp('أقرب|اقرب|النهارده|النهاردة|بسرعة|حالا|حالاً|دلوقتي').hasMatch(t)) sort = 'soonest';
+    if (RegExp('أرخص|ارخص|رخيص|سعر قليل').hasMatch(t)) sort = 'fee';
+    got.add(switch (sort) { 'soonest' => 'الترتيب: أقرب موعد', 'fee' => 'الترتيب: الأرخص', _ => 'الترتيب: الأعلى تقييماً' });
+    String? gender;
+    if (RegExp('دكتورة|دكتوره|طبيبة').hasMatch(t)) gender = 'female';
+    if (gender != null) got.add('طبيبة');
+    return SearchIntent(specialty: specialty, city: city, type: type, sort: sort, gender: gender, fromSymptom: fromSymptom, understood: got);
+  }
+
+  List<Doctor> searchByIntent(SearchIntent i) => searchDoctors(specialty: i.specialty, city: i.city, sort: i.sort)
+      .where((d) => i.gender == null || d.gender == i.gender)
+      .where((d) => switch (i.type) { VisitType.clinic => true, VisitType.home => d.homeFee != null, VisitType.phone => d.phoneFee != null })
+      .toList();
+
+  // ------------------------------------------------------------------- ads
+
+  /// Approved ads for the patient's governorate (or for everyone).
+  List<Ad> adsFor(String? governorate) =>
+      ads.where((a) => a.status == AdStatus.approved && (a.governorate == null || a.governorate == governorate)).toList();
+
+  static final _bannedAdWords = RegExp('علاج نهائي|شفاء تام|مضمون|الأفضل في|أفضل دكتور|بدون روشتة|مضاد حيوي');
+
+  Ad submitAd({required String ownerName, required String title, required String body, String? facilityId, String? doctorId, String? governorate}) {
+    if (title.trim().isEmpty || body.trim().isEmpty) throw StateError('اكتب عنوان الإعلان ونصه');
+    if (_bannedAdWords.hasMatch('$title $body')) {
+      throw StateError('الإعلان فيه ادعاء علاجي أو دواء بروشتة، وده غير مسموح');
+    }
+    final a = Ad(id: _id('ad'), ownerName: ownerName, title: title.trim(), body: body.trim(), facilityId: facilityId, doctorId: doctorId, governorate: governorate);
+    ads.add(a);
+    notifyListeners();
+    return a;
+  }
+
+  void reviewAd(String adId, bool approve, {String reason = ''}) {
+    final a = ads.firstWhere((x) => x.id == adId);
+    a.status = approve ? AdStatus.approved : AdStatus.rejected;
+    a.rejectReason = approve ? null : reason;
+    notifyListeners();
+  }
+
+  // --------------------------------------------------------------- consent
+
+  /// The patient lets a doctor open their record for a limited time.
+  void grantConsent(String patientId, String doctorId, {int days = 7}) {
+    for (final c in consents.where((c) => c.patientId == patientId && c.doctorId == doctorId && c.active)) {
+      c.revokedAt = DateTime.now();
+    }
+    final now = DateTime.now();
+    consents.add(Consent(patientId: patientId, doctorId: doctorId, grantedAt: now, expiresAt: now.add(Duration(days: days))));
+    notifyListeners();
+  }
+
+  void revokeConsent(String patientId, String doctorId) {
+    for (final c in consents.where((c) => c.patientId == patientId && c.doctorId == doctorId && c.active)) {
+      c.revokedAt = DateTime.now();
+    }
+    notifyListeners();
+  }
+
+  List<Consent> activeConsents(String patientId) => consents.where((c) => c.patientId == patientId && c.active).toList();
+
+  /// Every time someone opens the record, the patient can see who and when.
+  void logAccess(String patientId, String who, String what) {
+    accessLog.add(AccessEntry(patientId: patientId, who: who, what: what, at: DateTime.now()));
+  }
+
+  List<AccessEntry> accessOf(String patientId) => accessLog.where((e) => e.patientId == patientId).toList()..sort((a, b) => b.at.compareTo(a.at));
+
+  // --------------------------------------------------------- notifications
+
+  void _notify(String patientId, String title, String body) {
+    notifications.add(AppNotification(patientId: patientId, title: title, body: body, at: DateTime.now()));
+  }
+
+  List<AppNotification> notificationsOf(String patientId) =>
+      notifications.where((n) => n.patientId == patientId).toList()..sort((a, b) => b.at.compareTo(a.at));
+
+  int unreadOf(String patientId) => notifications.where((n) => n.patientId == patientId && !n.read).length;
+
+  void markAllRead(String patientId) {
+    for (final n in notifications.where((n) => n.patientId == patientId)) {
+      n.read = true;
+    }
+    notifyListeners();
+  }
+
+  String _when(DateTime t) => '${t.day}/${t.month} الساعة ${t.hour % 12 == 0 ? 12 : t.hour % 12}:${t.minute.toString().padLeft(2, '0')} ${t.hour < 12 ? 'ص' : 'م'}';
+
+  // ---------------------------------------------------------------- family
+
+  /// Adds a child or parent the account looks after. Their record is separate.
+  PatientRec addFamilyMember(String accountPhone, {required String fullName, required DateTime birthDate, required String gender}) {
+    final acc = accountByPhone(accountPhone)!;
+    if (fullName.trim().split(RegExp(r'\s+')).length < 2) throw StateError('اكتب الاسم ثنائياً على الأقل');
+    if (acc.familyIds.length >= 6) throw StateError('الحد الأقصى 6 أفراد');
+    final p = createPatient(phone: accountPhone, fullName: fullName.trim(), birthDate: birthDate, gender: gender);
+    acc.familyIds.add(p.id);
+    notifyListeners();
+    return p;
+  }
+
+  void switchProfile(String accountPhone, String patientId) {
+    final acc = accountByPhone(accountPhone)!;
+    if (patientId != acc.patientId && !acc.familyIds.contains(patientId)) throw StateError('هذا الملف ليس ضمن حسابك');
+    acc.activePatientId = patientId == acc.patientId ? null : patientId;
+    notifyListeners();
+  }
+
+  // ------------------------------------------------- refills and pharmacies
+
+  /// A chronic patient asks the same doctor to renew a prescription.
+  RefillRequest requestRefill(String rxId, String patientId) {
+    final rx = prescriptions.firstWhere((r) => r.id == rxId);
+    if (rx.patientId != patientId) throw StateError('الروشتة ليست لك');
+    if (refills.any((r) => r.rxId == rxId && r.status == RefillStatus.pending)) throw StateError('طلبت التجديد بالفعل، في انتظار الطبيب');
+    final r = RefillRequest(id: _id('rf'), rxId: rxId, patientId: patientId, doctorId: rx.doctorId, at: DateTime.now());
+    refills.add(r);
+    notifyListeners();
+    return r;
+  }
+
+  List<RefillRequest> refillsForDoctor(String doctorId) =>
+      refills.where((r) => r.doctorId == doctorId && r.status == RefillStatus.pending).toList();
+
+  /// The doctor decides. Approving issues a new prescription with the same items.
+  void decideRefill(String refillId, String doctorId, bool approve) {
+    final r = refills.firstWhere((x) => x.id == refillId);
+    if (r.doctorId != doctorId) throw StateError('الطلب ليس لك');
+    if (r.status != RefillStatus.pending) throw StateError('تم الرد على الطلب');
+    if (approve) {
+      final old = prescriptions.firstWhere((x) => x.id == r.rxId);
+      final now = DateTime.now();
+      final rx = Prescription(
+        id: _id('rx'),
+        code: _code('RX'),
+        patientId: r.patientId,
+        doctorId: doctorId,
+        issuedAt: now,
+        expiresAt: now.add(const Duration(days: 7)),
+        items: [for (final i in old.items) i.copyFresh()],
+        notes: 'تجديد للروشتة ${old.code}',
+      );
+      prescriptions.add(rx);
+      r.newRxId = rx.id;
+      r.status = RefillStatus.approved;
+      _notify(r.patientId, 'تم تجديد الروشتة', 'وافق ${doctor(doctorId).name} على التجديد. الروشتة الجديدة ${rx.code}');
+    } else {
+      r.status = RefillStatus.declined;
+      _notify(r.patientId, 'لم يوافق الطبيب على التجديد', 'احجز موعد متابعة مع ${doctor(doctorId).name}');
+    }
+    notifyListeners();
+  }
+
+  /// Pharmacies that report the prescription's medicines in stock come first.
+  List<({Facility f, int available, int total})> pharmaciesFor(String rxId) {
+    final rx = prescriptions.firstWhere((r) => r.id == rxId);
+    final out = [
+      for (final f in facilitiesOf(FacilityType.pharmacy))
+        (f: f, available: rx.items.where((i) => f.stock.any((s) => i.name.startsWith(s))).length, total: rx.items.length),
+    ];
+    out.sort((a, b) => b.available.compareTo(a.available));
+    return out;
+  }
+
+  /// Sends the prescription to a pharmacy to prepare it. Payment is at the pharmacy.
+  PharmacyOrder sendToPharmacy(String rxId, String pharmacyId, {bool delivery = false, String address = ''}) {
+    _expireOld();
+    final rx = prescriptions.firstWhere((r) => r.id == rxId);
+    if (rx.closed) throw StateError('الروشتة ${rx.status.label}');
+    if (delivery && address.trim().isEmpty) throw StateError('اكتب عنوان التوصيل');
+    if (pharmacyOrders.any((o) => o.rxId == rxId && o.status.index < PharmacyOrderStatus.done.index)) {
+      throw StateError('الروشتة مرسلة بالفعل لصيدلية');
+    }
+    final o = PharmacyOrder(id: _id('po'), rxId: rxId, pharmacyId: pharmacyId, delivery: delivery, address: address.trim(), at: DateTime.now());
+    pharmacyOrders.add(o);
+    notifyListeners();
+    return o;
+  }
+
+  List<PharmacyOrder> pharmacyOrdersOf(String pharmacyId) =>
+      pharmacyOrders.where((o) => o.pharmacyId == pharmacyId).toList()..sort((a, b) => b.at.compareTo(a.at));
+
+  PharmacyOrder? pharmacyOrderOfRx(String rxId) {
+    final l = pharmacyOrders.where((o) => o.rxId == rxId).toList();
+    return l.isEmpty ? null : l.last;
+  }
+
+  void setPharmacyOrder(String id, PharmacyOrderStatus status) {
+    final o = pharmacyOrders.firstWhere((x) => x.id == id);
+    o.status = status;
+    final rx = prescriptions.firstWhere((r) => r.id == o.rxId);
+    _notify(rx.patientId, 'طلب الصيدلية: ${status.label}', '${facility(o.pharmacyId).name} · روشتة ${rx.code}');
+    notifyListeners();
+  }
+
+  // ------------------------------------------------------------- reminders
+
+  MedReminder addReminder(String patientId, String name, List<int> hours, {String note = ''}) {
+    if (name.trim().isEmpty) throw StateError('اكتب اسم الدواء');
+    if (hours.isEmpty) throw StateError('اختر ميعاداً واحداً على الأقل');
+    final r = MedReminder(id: _id('rem'), patientId: patientId, name: name.trim(), times: [...hours]..sort(), note: note.trim());
+    reminders.add(r);
+    notifyListeners();
+    return r;
+  }
+
+  void removeReminder(String id) {
+    reminders.removeWhere((r) => r.id == id);
+    notifyListeners();
+  }
+
+  static String doseKey(DateTime day, int hour) => '${day.year}-${day.month}-${day.day}-$hour';
+
+  void toggleTaken(String reminderId, DateTime day, int hour) {
+    final r = reminders.firstWhere((x) => x.id == reminderId);
+    final k = doseKey(day, hour);
+    if (!r.taken.remove(k)) r.taken.add(k);
+    notifyListeners();
+  }
+
+  List<MedReminder> remindersOf(String patientId) => reminders.where((r) => r.patientId == patientId).toList();
+
+  // ------------------------------------------------- patient's own entries
+
+  ExternalRecord addExternalRecord(String patientId, {required String title, required String kind, required DateTime date, String note = '', List<int>? image}) {
+    if (title.trim().isEmpty) throw StateError('اكتب عنواناً للتقرير');
+    final r = ExternalRecord(id: _id('ext'), patientId: patientId, title: title.trim(), kind: kind, date: date, note: note.trim(), image: image);
+    externalRecords.add(r);
+    notifyListeners();
+    return r;
+  }
+
+  void addVital(String patientId, VitalKind kind, double value, {double? value2, DateTime? at}) {
+    final ok = switch (kind) {
+      VitalKind.bloodPressure => value >= 60 && value <= 260 && value2 != null && value2 >= 30 && value2 <= 160 && value2 < value,
+      VitalKind.sugar => value >= 20 && value <= 700,
+      VitalKind.weight => value >= 1 && value <= 300,
+    };
+    if (!ok) throw StateError('القيمة غير منطقية، راجعها');
+    vitals.add(Vital(patientId: patientId, kind: kind, value: value, value2: value2, at: at ?? DateTime.now()));
+    notifyListeners();
+  }
+
+  List<Vital> vitalsOf(String patientId, VitalKind kind) =>
+      vitals.where((v) => v.patientId == patientId && v.kind == kind).toList()..sort((a, b) => a.at.compareTo(b.at));
+
+  void updateHealthCard(String patientId, {String? bloodType, String? emergencyName, String? emergencyPhone, String? insuranceCompany, String? insuranceNumber}) {
+    final p = patient(patientId);
+    if (bloodType != null) p.bloodType = bloodType;
+    if (emergencyName != null) p.emergencyName = emergencyName.trim();
+    if (emergencyPhone != null) p.emergencyPhone = emergencyPhone.trim();
+    if (insuranceCompany != null) p.insuranceCompany = insuranceCompany.trim();
+    if (insuranceNumber != null) p.insuranceNumber = insuranceNumber.trim();
+    notifyListeners();
   }
 
   void cancelAppointment(String id) {
@@ -134,7 +518,8 @@ class ClinicStore extends ChangeNotifier {
   /// with them, or a visit or prescription they wrote. Never from the role alone.
   bool doctorMayOpen(String doctorId, String patientId) =>
       appointments.any((a) => a.doctorId == doctorId && a.patientId == patientId && a.status != ApptStatus.cancelled) ||
-      encounters.any((e) => e.doctorId == doctorId && e.patientId == patientId);
+      encounters.any((e) => e.doctorId == doctorId && e.patientId == patientId) ||
+      consents.any((c) => c.doctorId == doctorId && c.patientId == patientId && c.active);
 
   // ---------------------------------------------------------------- drugs
 
@@ -376,7 +761,153 @@ class ClinicStore extends ChangeNotifier {
     o.resultText = text.trim();
     o.resultAt = DateTime.now();
     o.status = OrderStatus.resultReady;
+    _notify(o.patientId, 'نتيجتك جاهزة', '${o.tests.join('، ')} · ${facility(o.facilityId).name}');
     notifyListeners();
+  }
+
+  // ------------------------------------------- lab and radiology booking
+
+  int _takenAt(String facilityId, DateTime t) => orders
+      .where((o) => o.facilityId == facilityId && o.scheduledAt == t && !o.homeCollection && o.status != OrderStatus.cancelled)
+      .length;
+
+  /// The lab's or center's slots for one day; a slot is full when it reached its capacity.
+  List<({DateTime at, bool free})> facilitySlots(String facilityId, DateTime day) {
+    final f = facility(facilityId);
+    if (day.weekday == DateTime.friday) return const [];
+    final now = DateTime.now();
+    final out = <({DateTime at, bool free})>[];
+    var t = DateTime(day.year, day.month, day.day, f.openHour);
+    final end = DateTime(day.year, day.month, day.day, f.closeHour);
+    while (t.isBefore(end)) {
+      if (t.isAfter(now)) out.add((at: t, free: _takenAt(facilityId, t) < f.perSlot));
+      t = t.add(Duration(minutes: f.slotMinutes));
+    }
+    return out;
+  }
+
+  /// The patient books a test or a scan at a time, at the branch or (labs) at home.
+  /// Works with or without a doctor's order: [orderId] attaches a time to an existing one.
+  ServiceOrder bookFacility({
+    required String patientId,
+    required String facilityId,
+    required DateTime at,
+    List<String> tests = const [],
+    String? orderId,
+    bool home = false,
+    String address = '',
+  }) {
+    final f = facility(facilityId);
+    if (f.type == FacilityType.pharmacy) throw StateError('اختر معملاً أو مركز أشعة');
+    if (home && !f.homeCollection) throw StateError('${f.name} لا يقدم سحب عينات من المنزل');
+    if (home && address.trim().isEmpty) throw StateError('اكتب العنوان لسحب العينة من المنزل');
+    if (!home && _takenAt(facilityId, at) >= f.perSlot) throw StateError('الموعد ده اكتمل. اختر موعداً آخر');
+    if (!at.isAfter(DateTime.now())) throw StateError('اختر موعداً قادماً');
+    ServiceOrder o;
+    if (orderId != null) {
+      final old = orders.firstWhere((x) => x.id == orderId);
+      if (old.patientId != patientId) throw StateError('الطلب ليس لك');
+      if (old.facilityId != facilityId) throw StateError('الطلب موجّه لجهة أخرى');
+      o = old;
+    } else {
+      if (tests.isEmpty) throw StateError('اختر تحليلاً أو فحصاً واحداً على الأقل');
+      o = ServiceOrder(
+        id: _id('ord'),
+        code: _code(f.type == FacilityType.lab ? 'LB' : 'RD'),
+        type: f.type == FacilityType.lab ? OrderType.lab : OrderType.radiology,
+        patientId: patientId,
+        facilityId: facilityId,
+        tests: tests,
+        createdAt: DateTime.now(),
+        homeCollection: home,
+        address: address.trim(),
+      );
+      orders.add(o);
+    }
+    o
+      ..homeCollection = home
+      ..address = address.trim();
+    final booked = o;
+    booked
+      ..scheduledAt = at
+      ..status = OrderStatus.scheduled;
+    _notify(patientId, 'تم حجز موعد ${f.type == FacilityType.lab ? 'التحليل' : 'الأشعة'}',
+        '${f.name} ${_when(at)}${home ? ' · سحب من المنزل' : ''}');
+    notifyListeners();
+    return booked;
+  }
+
+  /// The lab looks up a patient who walked in: by phone number or by Patient ID.
+  PatientRec? findPatient(String query) {
+    final q = query.trim().toUpperCase().replaceAll(RegExp(r'[\s-]'), '');
+    if (q.isEmpty) return null;
+    for (final p in patients.values) {
+      if (p.code.replaceAll('-', '') == q || p.code.replaceAll('-', '') == 'EG$q') return p;
+    }
+    final phone = _toIntl(query);
+    if (phone == null) return null;
+    // The account holder's own record, not a family member's who shares the number.
+    for (final a in accounts) {
+      if (a.phone == phone && a.patientId != null) return patient(a.patientId!);
+    }
+    for (final p in patients.values) {
+      if (p.phone == phone) return p;
+    }
+    return null;
+  }
+
+  bool hasAccount(String phone) => accounts.any((a) => a.phone == phone && a.role == Role.patient);
+
+  /// A person not on the app walks into the lab. The lab opens a record with
+  /// the minimum (name, phone, birth date, sex) and an SMS invites them; when
+  /// they first log in with that number, the record and its results are theirs.
+  PatientRec registerWalkIn(String facilityId, {required String phone, required String fullName, required DateTime birthDate, required String gender}) {
+    final intl = _toIntl(phone);
+    if (intl == null) throw StateError('رقم الموبايل غير صحيح');
+    if (fullName.trim().split(RegExp(r'\s+')).length < 2) throw StateError('اكتب الاسم ثنائياً على الأقل');
+    if (findPatient(intl) != null) throw StateError('الرقم مسجل بالفعل، ابحث عنه');
+    final p = createPatient(phone: intl, fullName: fullName.trim(), birthDate: birthDate, gender: gender);
+    smsOutbox.add(SmsLog(
+      phone: intl,
+      text: '${facility(facilityId).name} فتح لك ملفاً طبياً برقم ${p.code}. حمّل التطبيق وادخل برقم موبايلك لتشوف نتيجتك.',
+      at: DateTime.now(),
+    ));
+    notifyListeners();
+    return p;
+  }
+
+  /// An order for a walk-in patient, created by the lab or center itself.
+  ServiceOrder walkInOrder(String facilityId, String patientId, List<String> tests) {
+    if (tests.isEmpty) throw StateError('اختر تحليلاً أو فحصاً واحداً على الأقل');
+    final f = facility(facilityId);
+    final o = _newOrder(f.type == FacilityType.lab ? OrderType.lab : OrderType.radiology, patientId, facilityId, tests, notes: 'حضر بنفسه للفرع');
+    o
+      ..status = OrderStatus.scheduled
+      ..scheduledAt = DateTime.now();
+    logAccess(patientId, f.name, 'فتح طلب ${o.code}');
+    notifyListeners();
+    return o;
+  }
+
+  /// A patient's record with no account yet becomes theirs when they log in with its number.
+  void claimRecordFor(Account acc) {
+    if (acc.patientId != null || acc.role != Role.patient) return;
+    for (final p in patients.values) {
+      final owned = accounts.any((a) => a.patientId == p.id || a.familyIds.contains(p.id));
+      if (p.phone == acc.phone && !owned) {
+        acc.patientId = p.id;
+        return;
+      }
+    }
+  }
+
+  static String? _toIntl(String raw) {
+    var d = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    if (d.startsWith('0020')) d = d.substring(4);
+    if (d.startsWith('20') && d.length == 12) d = d.substring(2);
+    if (d.length == 10 && d.startsWith('1')) d = '0$d';
+    if (!RegExp(r'^01[0125][0-9]{8}$').hasMatch(d)) return null;
+    return '+2$d';
   }
 
   // ------------------------------------------------------------- timeline
@@ -403,6 +934,9 @@ class ClinicStore extends ChangeNotifier {
         subtitle: '${facility(o.facilityId).name} · ${o.status.label}',
         refId: o.id,
       ));
+    }
+    for (final x in externalRecords.where((x) => x.patientId == patientId)) {
+      out.add(TimelineEntry(at: x.date, kind: TimelineKind.external, title: x.title, subtitle: 'أضافه المريض · ${x.kind}', refId: x.id));
     }
     out.sort((a, b) => b.at.compareTo(a.at));
     return out;
@@ -436,6 +970,9 @@ class ClinicStore extends ChangeNotifier {
     encounters.clear();
     prescriptions.clear();
     orders.clear();
+    for (final l in <List<Object>>[reviews, refills, pharmacyOrders, consents, accessLog, notifications, externalRecords, vitals, reminders, smsOutbox, ads]) {
+      l.clear();
+    }
     _seq = 0;
     seedDemo(this);
     if (notify) notifyListeners();

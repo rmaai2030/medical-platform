@@ -21,6 +21,12 @@ class Account {
   String? patientId;
   final String? doctorId;
   final String? facilityId;
+
+  /// Family members' profiles this account manages (children, parents).
+  final List<String> familyIds = [];
+
+  /// The profile the app is showing now: the account's own, or a family member's.
+  String? activePatientId;
 }
 
 class PatientRec {
@@ -36,6 +42,11 @@ class PatientRec {
     List<String>? chronic,
     List<String>? surgeries,
     List<String>? currentMeds,
+    this.bloodType = '',
+    this.emergencyName = '',
+    this.emergencyPhone = '',
+    this.insuranceCompany = '',
+    this.insuranceNumber = '',
   })  : allergies = allergies ?? [],
         chronic = chronic ?? [],
         surgeries = surgeries ?? [],
@@ -52,6 +63,11 @@ class PatientRec {
   final List<String> chronic;
   final List<String> surgeries;
   final List<String> currentMeds;
+  String bloodType;
+  String emergencyName;
+  String emergencyPhone;
+  String insuranceCompany;
+  String insuranceNumber;
 
   int get age {
     final now = DateTime.now();
@@ -75,9 +91,14 @@ class Doctor {
     this.workDays = const [DateTime.saturday, DateTime.sunday, DateTime.monday, DateTime.tuesday, DateTime.wednesday, DateTime.thursday],
     this.startHour = 17,
     this.endHour = 21,
+    this.bio = '',
+    this.homeFee,
+    this.phoneFee,
+    this.gender = 'male',
   });
 
   final String id;
+  final String gender;
   final String name;
   final String specialty;
   final String governorate;
@@ -89,29 +110,93 @@ class Doctor {
   final List<int> workDays;
   final int startHour;
   final int endHour;
+  final String bio;
+
+  /// Null when the doctor does not offer that kind of visit.
+  final int? homeFee;
+  final int? phoneFee;
+
+  int feeFor(VisitType t) => switch (t) {
+        VisitType.clinic => fee,
+        VisitType.home => homeFee ?? fee,
+        VisitType.phone => phoneFee ?? fee,
+      };
+}
+
+enum VisitType { clinic, home, phone }
+
+extension VisitTypeLabel on VisitType {
+  String get label => switch (this) {
+        VisitType.clinic => 'كشف في العيادة',
+        VisitType.home => 'كشف منزلي',
+        VisitType.phone => 'استشارة تليفونية',
+      };
+}
+
+class Review {
+  const Review({required this.appointmentId, required this.patientId, required this.doctorId, required this.stars, required this.text, required this.at});
+  final String appointmentId;
+  final String patientId;
+  final String doctorId;
+  final int stars;
+  final String text;
+  final DateTime at;
 }
 
 enum FacilityType { pharmacy, lab, radiology }
 
 class Facility {
-  const Facility({required this.id, required this.name, required this.type, required this.city, required this.address, required this.phone});
+  const Facility({
+    required this.id,
+    required this.name,
+    required this.type,
+    required this.city,
+    required this.address,
+    required this.phone,
+    this.openHour = 9,
+    this.closeHour = 21,
+    this.slotMinutes = 30,
+    this.perSlot = 2,
+    this.homeCollection = false,
+    this.stock = const [],
+  });
   final String id;
   final String name;
   final FacilityType type;
   final String city;
   final String address;
   final String phone;
+  final int openHour;
+  final int closeHour;
+  final int slotMinutes;
+
+  /// How many patients the lab or center can receive in one slot.
+  final int perSlot;
+  final bool homeCollection;
+
+  /// Pharmacies only: trade names they report in stock (demo).
+  final List<String> stock;
 }
 
 enum ApptStatus { booked, done, cancelled }
 
 class Appointment {
-  Appointment({required this.id, required this.patientId, required this.doctorId, required this.start, this.status = ApptStatus.booked});
+  Appointment({
+    required this.id,
+    required this.patientId,
+    required this.doctorId,
+    required this.start,
+    this.status = ApptStatus.booked,
+    this.type = VisitType.clinic,
+    this.address = '',
+  });
   final String id;
   final String patientId;
   final String doctorId;
   final DateTime start;
   ApptStatus status;
+  final VisitType type;
+  final String address;
 }
 
 class Encounter {
@@ -186,6 +271,13 @@ class RxItem {
   bool unavailable = false;
 
   int get remaining => quantity - dispensedQty;
+
+  /// The same line, not yet dispensed: used when a prescription is renewed.
+  RxItem copyFresh() => RxItem(
+        drugId: drugId, name: name, ingredient: ingredient, strength: strength, form: form, dose: dose,
+        frequency: frequency, duration: duration, instructions: instructions,
+        substitutionAllowed: substitutionAllowed, manual: manual, quantity: quantity,
+      );
 }
 
 enum RxStatus { fresh, opened, partial, dispensed, expired, cancelled }
@@ -277,11 +369,15 @@ class ServiceOrder {
     this.doctorId,
     this.notes = '',
     this.status = OrderStatus.fresh,
+    this.homeCollection = false,
+    this.address = '',
   });
 
   final String id;
   final String code;
   final OrderType type;
+  bool homeCollection;
+  String address;
   final String patientId;
   final String? doctorId; // null when the patient booked it directly
   final String facilityId;
@@ -294,7 +390,7 @@ class ServiceOrder {
   DateTime? resultAt;
 }
 
-enum TimelineKind { visit, prescription, lab, radiology }
+enum TimelineKind { visit, prescription, lab, radiology, external }
 
 class TimelineEntry {
   const TimelineEntry({required this.at, required this.kind, required this.title, required this.subtitle, this.refId});
@@ -303,4 +399,154 @@ class TimelineEntry {
   final String title;
   final String subtitle;
   final String? refId;
+}
+
+
+enum RefillStatus { pending, approved, declined }
+
+/// A chronic patient asks their doctor to renew a prescription.
+class RefillRequest {
+  RefillRequest({required this.id, required this.rxId, required this.patientId, required this.doctorId, required this.at});
+  final String id;
+  final String rxId;
+  final String patientId;
+  final String doctorId;
+  final DateTime at;
+  RefillStatus status = RefillStatus.pending;
+  String? newRxId;
+}
+
+enum PharmacyOrderStatus { sent, preparing, ready, outForDelivery, done, unavailable }
+
+extension PharmacyOrderLabel on PharmacyOrderStatus {
+  String get label => switch (this) {
+        PharmacyOrderStatus.sent => 'أُرسلت للصيدلية',
+        PharmacyOrderStatus.preparing => 'جاري التحضير',
+        PharmacyOrderStatus.ready => 'جاهزة للاستلام',
+        PharmacyOrderStatus.outForDelivery => 'خرجت للتوصيل',
+        PharmacyOrderStatus.done => 'تم التسليم',
+        PharmacyOrderStatus.unavailable => 'غير متوفرة',
+      };
+}
+
+/// The patient sends a prescription to a pharmacy to prepare or deliver.
+/// Payment is made to the pharmacy on pickup or delivery, never in the app.
+class PharmacyOrder {
+  PharmacyOrder({required this.id, required this.rxId, required this.pharmacyId, required this.delivery, required this.address, required this.at});
+  final String id;
+  final String rxId;
+  final String pharmacyId;
+  final bool delivery;
+  final String address;
+  final DateTime at;
+  PharmacyOrderStatus status = PharmacyOrderStatus.sent;
+}
+
+class Consent {
+  Consent({required this.patientId, required this.doctorId, required this.grantedAt, required this.expiresAt});
+  final String patientId;
+  final String doctorId;
+  final DateTime grantedAt;
+  final DateTime expiresAt;
+  DateTime? revokedAt;
+  bool get active => revokedAt == null && expiresAt.isAfter(DateTime.now());
+}
+
+class AccessEntry {
+  const AccessEntry({required this.patientId, required this.who, required this.what, required this.at});
+  final String patientId;
+  final String who;
+  final String what;
+  final DateTime at;
+}
+
+class AppNotification {
+  AppNotification({required this.patientId, required this.title, required this.body, required this.at});
+  final String patientId;
+  final String title;
+  final String body;
+  final DateTime at;
+  bool read = false;
+}
+
+/// An older report the patient adds to their own record (photo or notes).
+class ExternalRecord {
+  const ExternalRecord({required this.id, required this.patientId, required this.title, required this.kind, required this.date, this.note = '', this.image});
+  final String id;
+  final String patientId;
+  final String title;
+  final String kind;
+  final DateTime date;
+  final String note;
+  final List<int>? image;
+}
+
+enum VitalKind { bloodPressure, sugar, weight }
+
+extension VitalLabel on VitalKind {
+  String get label => switch (this) {
+        VitalKind.bloodPressure => 'الضغط',
+        VitalKind.sugar => 'السكر',
+        VitalKind.weight => 'الوزن',
+      };
+  String get unit => switch (this) {
+        VitalKind.bloodPressure => 'مم زئبق',
+        VitalKind.sugar => 'مجم/دل',
+        VitalKind.weight => 'كجم',
+      };
+}
+
+class Vital {
+  const Vital({required this.patientId, required this.kind, required this.value, this.value2, required this.at});
+  final String patientId;
+  final VitalKind kind;
+  final double value;
+  final double? value2; // diastolic for blood pressure
+  final DateTime at;
+}
+
+class MedReminder {
+  MedReminder({required this.id, required this.patientId, required this.name, required this.times, this.note = ''});
+  final String id;
+  final String patientId;
+  final String name;
+  final List<int> times; // hours of the day
+  final String note;
+  final Set<String> taken = {}; // "yyyy-mm-dd-hh"
+}
+
+class SmsLog {
+  const SmsLog({required this.phone, required this.text, required this.at});
+  final String phone;
+  final String text;
+  final DateTime at;
+}
+
+enum AdStatus { pending, approved, rejected }
+
+/// A provider's offer shown to patients. Always labelled as an ad, approved by
+/// the platform first, and targeted by governorate only, never by medical data.
+class Ad {
+  Ad({required this.id, required this.ownerName, required this.title, required this.body, this.facilityId, this.doctorId, this.governorate, this.status = AdStatus.pending});
+  final String id;
+  final String ownerName;
+  final String title;
+  final String body;
+  final String? facilityId;
+  final String? doctorId;
+  final String? governorate;
+  AdStatus status;
+  String? rejectReason;
+}
+
+/// What the smart search understood from the patient's sentence.
+class SearchIntent {
+  SearchIntent({this.specialty, this.city, this.type = VisitType.clinic, this.sort = 'rating', this.gender, this.fromSymptom = false, this.understood = const []});
+  final String? specialty;
+  final String? city;
+  final VisitType type;
+  final String sort;
+  final String? gender; // male | female
+  final bool fromSymptom;
+  final List<String> understood;
 }

@@ -17,6 +17,43 @@ Account currentAccount(BuildContext context) {
   return ClinicScope.of(context).accountByPhone(phone)!;
 }
 
+/// The patient record the app is showing: the account's own, or a family member's.
+String activePatientId(BuildContext context) {
+  final acc = currentAccount(context);
+  return acc.activePatientId ?? acc.patientId!;
+}
+
+/// One to five stars, read-only or tappable.
+class Stars extends StatelessWidget {
+  const Stars(this.value, {super.key, this.size = 18, this.onTap});
+  final double value;
+  final double size;
+  final ValueChanged<int>? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    const gold = Color(0xFFE0A100);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 1; i <= 5; i++)
+          InkWell(
+            key: onTap == null ? null : Key('star-$i'),
+            onTap: onTap == null ? null : () => onTap!(i),
+            child: Padding(
+              padding: EdgeInsets.all(onTap == null ? 0 : 4),
+              child: Icon(
+                value >= i ? Icons.star_rounded : (value >= i - 0.5 ? Icons.star_half_rounded : Icons.star_outline_rounded),
+                color: gold,
+                size: size,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 const _weekdays = ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
 const _months = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 

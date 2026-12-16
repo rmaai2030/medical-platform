@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../clinic/catalog.dart';
 import '../../clinic/models.dart';
 import '../kit.dart';
+import '../patient/health.dart';
 import '../patient/patient_records.dart';
 
 /// A visit: the patient's file (opened through the appointment), diagnosis,
@@ -17,6 +18,19 @@ class VisitScreen extends StatefulWidget {
 }
 
 class _VisitScreenState extends State<VisitScreen> {
+  bool _logged = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_logged) return;
+    _logged = true;
+    // The patient sees every opening of their record under «الخصوصية».
+    final store = ClinicScope.of(context);
+    final doctorId = currentAccount(context).doctorId;
+    if (doctorId != null) store.logAccess(widget.patientId, store.doctor(doctorId).name, 'فتح الملف للكشف');
+  }
+
   final _complaint = TextEditingController();
   final _diagnosis = TextEditingController();
   final _rxNotes = TextEditingController();
@@ -124,13 +138,22 @@ class _VisitScreenState extends State<VisitScreen> {
               ),
             ),
           PatientSummaryCard(patient: p),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton.icon(
-              icon: const Icon(Icons.history),
-              label: const Text('السجل الطبي السابق'),
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MedicalRecordScreen(patientId: p.id))),
-            ),
+          Wrap(
+            spacing: 8,
+            children: [
+              TextButton.icon(
+                icon: const Icon(Icons.history),
+                label: const Text('السجل الطبي السابق'),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MedicalRecordScreen(patientId: p.id))),
+              ),
+              if (store.vitals.any((v) => v.patientId == p.id))
+                TextButton.icon(
+                  key: const Key('patient-vitals'),
+                  icon: const Icon(Icons.monitor_heart_outlined),
+                  label: const Text('قياسات المريض في البيت'),
+                  onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => VitalsScreen(patientId: p.id))),
+                ),
+            ],
           ),
           const SectionTitle('الكشف'),
           TextField(key: const Key('complaint'), controller: _complaint, decoration: const InputDecoration(labelText: 'الشكوى')),

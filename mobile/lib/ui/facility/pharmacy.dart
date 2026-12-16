@@ -49,6 +49,7 @@ class _PharmacyHomeState extends State<PharmacyHome> {
         children: [
           Text(f.name, style: Theme.of(context).textTheme.headlineSmall),
           Text('${f.city} · ${f.address}'),
+          ..._incoming(context, f.id),
           const SectionTitle('صرف روشتة'),
           TextField(
             key: const Key('rx-code-field'),
@@ -92,6 +93,53 @@ class _PharmacyHomeState extends State<PharmacyHome> {
       ),
     );
   }
+}
+
+List<Widget> _incoming(BuildContext context, String pharmacyId) {
+  final store = ClinicScope.of(context);
+  final list = store.pharmacyOrdersOf(pharmacyId).where((o) => o.status != PharmacyOrderStatus.done && o.status != PharmacyOrderStatus.unavailable).toList();
+  if (list.isEmpty) return const [];
+  return [
+    SectionTitle('روشتات وصلت من المرضى (${list.length})'),
+    for (final o in list)
+      Builder(builder: (context) {
+        final rx = store.prescriptionById(o.rxId)!;
+        final next = switch (o.status) {
+          PharmacyOrderStatus.sent => PharmacyOrderStatus.preparing,
+          PharmacyOrderStatus.preparing => o.delivery ? PharmacyOrderStatus.outForDelivery : PharmacyOrderStatus.ready,
+          _ => PharmacyOrderStatus.done,
+        };
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Expanded(child: Text(store.patient(rx.patientId).fullName, style: const TextStyle(fontWeight: FontWeight.w700))),
+                  StatusChip(o.status.label, tone: Tone.info),
+                ]),
+                Text('${rx.code} · ${rx.items.map((i) => i.name).join('، ')}'),
+                Text(o.delivery ? 'توصيل: ${o.address}' : 'استلام من الصيدلية'),
+                OverflowBar(
+                  alignment: MainAxisAlignment.end,
+                  children: [
+                    if (o.status == PharmacyOrderStatus.sent)
+                      TextButton(onPressed: () => store.setPharmacyOrder(o.id, PharmacyOrderStatus.unavailable), child: const Text('غير متوفرة')),
+                    FilledButton(
+                      key: Key('po-next-${o.id}'),
+                      onPressed: () => store.setPharmacyOrder(o.id, next),
+                      child: Text(next.label),
+                    ),
+                  ],
+                ),
+                Text('الصرف الفعلي يتسجل من «فتح الروشتة» عند التسليم.', style: Theme.of(context).textTheme.bodySmall),
+              ],
+            ),
+          ),
+        );
+      }),
+  ];
 }
 
 /// The pharmacist records what was given for each line: all, part, a permitted
