@@ -18,8 +18,8 @@ GoogleService-Info.plist
 # Real data must never be in the repository
 *.sql.gz
 *.dump
-data/
-exports/
+/data/
+/exports/
 
 # Editors and OS
 .DS_Store

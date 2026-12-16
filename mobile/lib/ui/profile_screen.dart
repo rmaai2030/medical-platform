@@ -142,7 +142,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const SizedBox(height: 16),
             DropdownButtonFormField<int>(
               key: const Key('governorate'),
-              value: _governorateId,
+              initialValue: _governorateId,
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'المحافظة (اختياري)', prefixIcon: Icon(Icons.place_outlined)),
               items: [for (final g in _governorates) DropdownMenuItem(value: g.id, child: Text(g.nameAr))],
