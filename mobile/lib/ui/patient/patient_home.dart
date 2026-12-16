@@ -220,13 +220,10 @@ class _Services extends StatelessWidget {
         ),
 
         // -------------------------------------------------- quick actions
-        GridView.count(
-          crossAxisCount: 4,
+        GridView(
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 4, mainAxisSpacing: 10, crossAxisSpacing: 10, mainAxisExtent: 108),
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: 0.82,
           padding: EdgeInsets.zero,
           children: [
             _Action(key: const Key('tile-book'), icon: Icons.medical_services_outlined, label: 'احجز دكتور', color: const Color(0xFF0B6E77), onTap: () => open(const FindDoctorScreen())),
