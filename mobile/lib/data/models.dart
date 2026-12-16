@@ -69,11 +69,15 @@ class PatientProfile {
 }
 
 class Me {
-  const Me({required this.id, required this.phone, required this.roles, required this.profiles});
+  const Me({required this.id, required this.phone, required this.roles, required this.profiles, this.role = 'patient', this.displayName});
   final String id;
   final String phone;
   final List<String> roles;
   final List<PatientProfile> profiles;
+
+  /// Which part of the app to open: patient, doctor, pharmacy, lab or radiology.
+  final String role;
+  final String? displayName;
 
   PatientProfile? get ownProfile {
     for (final p in profiles) {
@@ -87,6 +91,7 @@ class Me {
         phone: j['phone'] as String,
         roles: (j['roles'] as List).cast<String>(),
         profiles: (j['profiles'] as List).map((e) => PatientProfile.fromJson(e as Map<String, dynamic>)).toList(),
+        role: (j['roles'] as List).contains('doctor') ? 'doctor' : 'patient',
       );
 }
 

@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:medical_app/app.dart';
+import 'package:medical_app/clinic/store.dart';
 import 'package:medical_app/data/demo_api.dart';
 import 'package:medical_app/state/session.dart';
 
 Future<Session> _startApp(WidgetTester tester) async {
-  final session = Session(DemoApi(delay: Duration.zero));
+  final store = ClinicStore();
+  final session = Session(DemoApi(store: store, delay: Duration.zero));
   await session.start();
-  await tester.pumpWidget(MedicalApp(session: session));
+  await tester.pumpWidget(MedicalApp(session: session, store: store));
   await tester.pumpAndSettle();
   return session;
 }

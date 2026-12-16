@@ -1,22 +1,25 @@
 import 'dart:math';
 
+import '../clinic/models.dart';
+import '../clinic/store.dart';
 import '../core/phone.dart';
 import 'api.dart';
 import 'models.dart';
 
-/// Offline stand-in for the server, for trying the screens on a phone.
-/// Everything here is invented and disappears when the app closes.
+/// Offline stand-in for the server, for trying every screen on a phone.
+/// Accounts and medical data come from the shared [ClinicStore]; all invented,
+/// and gone when the app closes.
 class DemoApi implements PlatformApi {
-  DemoApi({Random? random, this.delay = const Duration(milliseconds: 500)}) : _random = random ?? Random();
+  DemoApi({ClinicStore? store, Random? random, this.delay = const Duration(milliseconds: 400)})
+      : store = store ?? ClinicStore(),
+        _random = random ?? Random();
 
+  final ClinicStore store;
   final Random _random;
   final Duration delay;
-  final Map<String, List<PatientProfile>> _profilesByPhone = {};
   String? _pendingPhone;
   String? _pendingCode;
   String? _loggedInPhone;
-
-  static const _alphabet = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
 
   Future<void> _wait() => Future<void>.delayed(delay);
 
@@ -26,6 +29,13 @@ class DemoApi implements PlatformApi {
       throw ApiException('INVALID_PHONE', 'رقم الموبايل غير صحيح. اكتب رقماً مصرياً مثل 01012345678', statusCode: 400);
     }
     return p;
+  }
+
+  Account _account() {
+    final phone = _loggedInPhone;
+    final acc = phone == null ? null : store.accountByPhone(phone);
+    if (acc == null) throw ApiException('UNAUTHORIZED', 'سجّل الدخول أولاً', statusCode: 401);
+    return acc;
   }
 
   @override
@@ -47,18 +57,47 @@ class DemoApi implements PlatformApi {
       throw ApiException('OTP_INVALID', 'الرمز غير صحيح', statusCode: 400);
     }
     _pendingCode = null;
-    _loggedInPhone = p;
+    _signIn(p);
+  }
+
+  /// Demo only: one tap opens a ready-made account, without a code.
+  Future<void> quickLogin(String phone) async {
+    final p = _phoneOrThrow(phone);
+    _signIn(p);
+  }
+
+  void _signIn(String phone) {
+    if (store.accountByPhone(phone) == null) {
+      store.accounts.add(Account(phone: phone, role: Role.patient, displayName: formatLocalPhone(phone)));
+    }
+    _loggedInPhone = phone;
   }
 
   @override
   Future<bool> hasSession() async => _loggedInPhone != null;
 
+  PatientProfile _profileOf(PatientRec p) => PatientProfile(
+        id: p.id,
+        patientCode: p.code,
+        fullName: p.fullName,
+        birthDate: '${p.birthDate.year}-${p.birthDate.month.toString().padLeft(2, '0')}-${p.birthDate.day.toString().padLeft(2, '0')}',
+        gender: p.gender,
+        relation: 'self',
+      );
+
   @override
   Future<Me> me() async {
     await _wait();
-    final phone = _loggedInPhone;
-    if (phone == null) throw ApiException('UNAUTHORIZED', 'سجّل الدخول أولاً', statusCode: 401);
-    return Me(id: 'demo-user', phone: phone, roles: const ['patient'], profiles: List.of(_profilesByPhone[phone] ?? const []));
+    final acc = _account();
+    final pid = acc.patientId;
+    return Me(
+      id: acc.phone,
+      phone: acc.phone,
+      roles: [acc.role.name],
+      role: acc.role.name,
+      displayName: acc.displayName,
+      profiles: pid == null ? const [] : [_profileOf(store.patient(pid))],
+    );
   }
 
   @override
@@ -70,39 +109,25 @@ class DemoApi implements PlatformApi {
   @override
   Future<PatientProfile> createOwnProfile(NewProfile profile) async {
     await _wait();
-    final phone = _loggedInPhone;
-    if (phone == null) throw ApiException('UNAUTHORIZED', 'سجّل الدخول أولاً', statusCode: 401);
-    final existing = _profilesByPhone[phone] ?? [];
-    if (existing.any((p) => p.relation == 'self')) {
+    final acc = _account();
+    if (acc.patientId != null) {
       throw ApiException('PROFILE_EXISTS', 'لديك ملف طبي بالفعل', statusCode: 409);
     }
-    final created = PatientProfile(
-      id: 'demo-${existing.length + 1}',
-      patientCode: _patientCode(),
+    final gov = profile.governorateId;
+    final rec = store.createPatient(
+      phone: acc.phone,
       fullName: profile.fullName.trim(),
-      birthDate: profile.birthDate,
+      birthDate: DateTime.parse(profile.birthDate),
       gender: profile.gender,
-      governorateId: profile.governorateId,
-      relation: 'self',
+      governorate: gov == null ? null : demoGovernorates[gov - 1],
     );
-    _profilesByPhone[phone] = [...existing, created];
-    return created;
+    acc.patientId = rec.id;
+    return _profileOf(rec);
   }
 
   @override
   Future<void> logout() async {
     _loggedInPhone = null;
-  }
-
-  /// Same format and check character as the server's Patient ID.
-  String _patientCode() {
-    final body = List.generate(7, (_) => _alphabet[_random.nextInt(_alphabet.length)]).join();
-    var sum = 0;
-    for (var i = 0; i < body.length; i++) {
-      sum += _alphabet.indexOf(body[i]) * (i + 2);
-    }
-    final full = body + _alphabet[sum % _alphabet.length];
-    return 'EG-${full.substring(0, 4)}-${full.substring(4)}';
   }
 }
 

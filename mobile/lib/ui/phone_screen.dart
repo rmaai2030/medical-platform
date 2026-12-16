@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../clinic/models.dart';
 import '../core/phone.dart';
 import '../data/models.dart';
 import 'common.dart';
+import 'kit.dart';
 import 'otp_screen.dart';
 
 class PhoneScreen extends StatefulWidget {
@@ -85,9 +87,62 @@ class _PhoneScreenState extends State<PhoneScreen> {
             ),
             const SizedBox(height: 24),
             BusyButton(key: const Key('send-otp'), label: 'إرسال الرمز', busy: _busy, onPressed: _submit),
+            if (SessionScope.of(context).isDemo) const _DemoAccounts(),
           ],
         ),
       ),
+    );
+  }
+}
+
+
+/// Demo only: ready-made accounts for every role, opened in one tap.
+class _DemoAccounts extends StatelessWidget {
+  const _DemoAccounts();
+
+  IconData _icon(Role r) => switch (r) {
+        Role.patient => Icons.person_outline,
+        Role.doctor => Icons.medical_services_outlined,
+        Role.pharmacy => Icons.local_pharmacy_outlined,
+        Role.lab => Icons.science_outlined,
+        Role.radiology => Icons.monitor_heart_outlined,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final session = SessionScope.of(context);
+    final accounts = ClinicScope.of(context).accounts.where((a) => a.phone.startsWith('+2010000000')).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 32),
+        Row(children: [
+          const Expanded(child: Divider()),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text('أو جرّب بحساب جاهز', style: Theme.of(context).textTheme.titleSmall),
+          ),
+          const Expanded(child: Divider()),
+        ]),
+        const SizedBox(height: 4),
+        Text(
+          'كل الحسابات والبيانات وهمية. ادخل بحساب، وبعدين بدّل من القائمة أعلى الشاشة لتجرب الدورة كاملة.',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        for (final a in accounts)
+          Card(
+            child: ListTile(
+              key: Key('demo-${a.phone}'),
+              leading: Icon(_icon(a.role), color: Theme.of(context).colorScheme.primary),
+              title: Text(a.displayName),
+              subtitle: Text(a.role.label),
+              trailing: const Icon(Icons.login),
+              onTap: () => session.quickLogin(a.phone),
+            ),
+          ),
+      ],
     );
   }
 }

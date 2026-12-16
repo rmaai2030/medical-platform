@@ -1,0 +1,119 @@
+import 'package:flutter/material.dart';
+
+import '../../clinic/models.dart';
+import '../kit.dart';
+import '../patient/patient_records.dart';
+import 'visit_screen.dart';
+
+class DoctorHome extends StatelessWidget {
+  const DoctorHome({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ClinicScope.of(context);
+    final doctorId = currentAccount(context).doctorId!;
+    final d = store.doctor(doctorId);
+    final now = DateTime.now();
+    final today = store.appointmentsOfDoctorOn(doctorId, now);
+    final waiting = today.where((a) => a.status == ApptStatus.booked).length;
+    final issued = store.prescriptionsByDoctor(doctorId);
+    final orders = store.ordersByDoctor(doctorId);
+    final dispensed = issued.where((r) => r.status == RxStatus.dispensed || r.status == RxStatus.partial).length;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('عيادتي'), actions: const [AccountMenu()]),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(d.name, style: Theme.of(context).textTheme.headlineSmall),
+          Text('${d.specialty} · ${d.clinic}، ${d.city}'),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _Stat(label: 'مواعيد اليوم', value: '${today.length}'),
+              _Stat(label: 'في الانتظار', value: '$waiting'),
+              _Stat(label: 'روشتات صُرفت', value: issued.isEmpty ? '–' : '$dispensed من ${issued.length}'),
+            ],
+          ),
+          SectionTitle('مواعيد اليوم (${fmtDay(now)})'),
+          if (today.isEmpty) const EmptyNote('لا توجد مواعيد اليوم.'),
+          for (final a in today)
+            Card(
+              child: ListTile(
+                key: Key('appt-${a.id}'),
+                leading: CircleAvatar(child: Text(fmtTime(a.start).split(' ').first, style: const TextStyle(fontSize: 12))),
+                title: Text(store.patient(a.patientId).fullName),
+                subtitle: Text('${store.patient(a.patientId).age} سنة · ${fmtTime(a.start)}'),
+                trailing: a.status == ApptStatus.done ? const StatusChip('تم الكشف', tone: Tone.good) : const StatusChip('في الانتظار', tone: Tone.info),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => VisitScreen(patientId: a.patientId, appointmentId: a.status == ApptStatus.booked ? a.id : null),
+                )),
+              ),
+            ),
+          SectionTitle('مواعيد قادمة'),
+          ..._upcoming(context, doctorId),
+          const SectionTitle('آخر الروشتات'),
+          if (issued.isEmpty) const EmptyNote('لم تكتب روشتات بعد.'),
+          for (final rx in issued.take(5))
+            Card(
+              child: ListTile(
+                title: Text(store.patient(rx.patientId).fullName),
+                subtitle: Text('${rx.items.map((i) => i.name).join('، ')}\n${fmtDayTime(rx.issuedAt)}'),
+                isThreeLine: true,
+                trailing: StatusChip(rx.status.label, tone: rxTone(rx.status)),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PrescriptionDetailScreen(rxId: rx.id))),
+              ),
+            ),
+          const SectionTitle('التحاليل والأشعة المطلوبة'),
+          if (orders.isEmpty) const EmptyNote('لا توجد طلبات.'),
+          for (final o in orders.take(5)) OrderTile(order: o, showPatient: true),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _upcoming(BuildContext context, String doctorId) {
+    final store = ClinicScope.of(context);
+    final now = DateTime.now();
+    final endOfToday = DateTime(now.year, now.month, now.day + 1);
+    final list = store.appointments
+        .where((a) => a.doctorId == doctorId && a.status == ApptStatus.booked && !a.start.isBefore(endOfToday))
+        .toList()
+      ..sort((a, b) => a.start.compareTo(b.start));
+    if (list.isEmpty) return const [EmptyNote('لا توجد حجوزات قادمة.')];
+    return [
+      for (final a in list.take(5))
+        Card(
+          child: ListTile(
+            title: Text(store.patient(a.patientId).fullName),
+            subtitle: Text(fmtDayTime(a.start)),
+            trailing: const Icon(Icons.chevron_left),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => VisitScreen(patientId: a.patientId, appointmentId: a.id))),
+          ),
+        ),
+    ];
+  }
+}
+
+class _Stat extends StatelessWidget {
+  const _Stat({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+          child: Column(
+            children: [
+              Text(value, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+              Text(label, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

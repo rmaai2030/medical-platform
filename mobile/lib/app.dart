@@ -1,22 +1,31 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'clinic/models.dart';
+import 'clinic/store.dart';
 import 'state/session.dart';
 import 'ui/common.dart';
-import 'ui/home_screen.dart';
+import 'ui/doctor/doctor_home.dart';
+import 'ui/facility/pharmacy.dart';
+import 'ui/facility/service_center.dart';
+import 'ui/kit.dart';
+import 'ui/patient/patient_home.dart';
 import 'ui/phone_screen.dart';
 import 'ui/profile_screen.dart';
 import 'ui/theme.dart';
 
 class MedicalApp extends StatelessWidget {
-  const MedicalApp({super.key, required this.session});
+  const MedicalApp({super.key, required this.session, required this.store});
   final Session session;
+  final ClinicStore store;
 
   @override
   Widget build(BuildContext context) {
     return SessionScope(
       session: session,
-      child: MaterialApp(
+      child: ClinicScope(
+        store: store,
+        child: MaterialApp(
         title: 'منصة الرعاية الصحية',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
@@ -30,6 +39,7 @@ class MedicalApp extends StatelessWidget {
         ],
         builder: (context, child) => DemoBanner(child: child ?? const SizedBox.shrink()),
         home: const _Root(),
+        ),
       ),
     );
   }
@@ -68,7 +78,13 @@ class _Root extends StatelessWidget {
       case SessionStatus.needsProfile:
         return const ProfileScreen();
       case SessionStatus.ready:
-        return const HomeScreen();
+        if (!session.isDemo) return const PatientHome();
+        return switch (session.role) {
+          Role.patient => const PatientHome(),
+          Role.doctor => const DoctorHome(),
+          Role.pharmacy => const PharmacyHome(),
+          Role.lab || Role.radiology => const ServiceCenterHome(),
+        };
     }
   }
 }
