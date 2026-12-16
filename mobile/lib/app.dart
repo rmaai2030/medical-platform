@@ -37,7 +37,7 @@ class MedicalApp extends StatelessWidget {
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
-        builder: (context, child) => DemoBanner(child: child ?? const SizedBox.shrink()),
+        builder: (context, child) => PhoneFrame(child: DemoBanner(child: child ?? const SizedBox.shrink())),
         home: const _Root(),
         ),
       ),
@@ -80,7 +80,7 @@ class _Root extends StatelessWidget {
       case SessionStatus.ready:
         if (!session.isDemo) return const PatientHome();
         return switch (session.role) {
-          Role.patient => const PatientHome(),
+          Role.patient => const PatientShell(),
           Role.doctor => const DoctorHome(),
           Role.pharmacy => const PharmacyHome(),
           Role.lab || Role.radiology => const ServiceCenterHome(),
