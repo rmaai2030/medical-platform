@@ -34,6 +34,13 @@ class ClinicStore extends ChangeNotifier {
   final vitals = <Vital>[];
   final reminders = <MedReminder>[];
   final ads = <Ad>[];
+  final threads = <ChatThread>[];
+  final vaccinations = <Vaccination>[];
+  final shareCodes = <ShareCode>[];
+  final tickets = <SupportTicket>[];
+
+  /// doctorId -> patients waiting for an earlier slot.
+  final waitlist = <({String patientId, String doctorId, DateTime before})>[];
 
   /// Demo stand-in for the SMS provider: what would have been sent.
   final smsOutbox = <SmsLog>[];
@@ -418,7 +425,7 @@ class ClinicStore extends ChangeNotifier {
     if (pharmacyOrders.any((o) => o.rxId == rxId && o.status.index < PharmacyOrderStatus.done.index)) {
       throw StateError('الروشتة مرسلة بالفعل لصيدلية');
     }
-    final o = PharmacyOrder(id: _id('po'), rxId: rxId, pharmacyId: pharmacyId, delivery: delivery, address: address.trim(), at: DateTime.now());
+    final o = PharmacyOrder(id: _id('po'), rxId: rxId, patientId: rx.patientId, pharmacyId: pharmacyId, delivery: delivery, address: address.trim(), at: DateTime.now());
     pharmacyOrders.add(o);
     notifyListeners();
     return o;
@@ -435,9 +442,146 @@ class ClinicStore extends ChangeNotifier {
   void setPharmacyOrder(String id, PharmacyOrderStatus status) {
     final o = pharmacyOrders.firstWhere((x) => x.id == id);
     o.status = status;
-    final rx = prescriptions.firstWhere((r) => r.id == o.rxId);
-    _notify(rx.patientId, 'طلب الصيدلية: ${status.label}', '${facility(o.pharmacyId).name} · روشتة ${rx.code}');
+    final rx = prescriptionById(o.rxId);
+    _notify(o.patientId, 'طلب الصيدلية: ${status.label}', '${facility(o.pharmacyId).name} · ${rx == null ? 'صورة روشتة' : 'روشتة ${rx.code}'}');
     notifyListeners();
+  }
+
+  /// A paper prescription: the patient sends its photo to a pharmacy. The
+  /// pharmacist reads it; nothing is dispensed without the original paper.
+  PharmacyOrder sendPhotoToPharmacy(String patientId, String pharmacyId, List<int> photo, {bool delivery = false, String address = '', String note = ''}) {
+    if (photo.isEmpty) throw StateError('اختر صورة الروشتة');
+    if (delivery && address.trim().isEmpty) throw StateError('اكتب عنوان التوصيل');
+    final o = PharmacyOrder(
+      id: _id('po'), patientId: patientId, pharmacyId: pharmacyId, delivery: delivery, address: address.trim(),
+      at: DateTime.now(), photo: photo, note: note.trim(),
+    );
+    pharmacyOrders.add(o);
+    _notify(patientId, 'وصلت صورة الروشتة للصيدلية', facility(pharmacyId).name);
+    notifyListeners();
+    return o;
+  }
+
+  List<PharmacyOrder> pharmacyOrdersOfPatient(String patientId) =>
+      pharmacyOrders.where((o) => o.patientId == patientId).toList()..sort((a, b) => b.at.compareTo(a.at));
+
+  // -------------------------------------------------------------- messages
+
+  /// A patient may write to a doctor for 14 days after a visit with them.
+  bool mayMessageDoctor(String patientId, String doctorId) {
+    final since = DateTime.now().subtract(const Duration(days: 14));
+    return encounters.any((e) => e.patientId == patientId && e.doctorId == doctorId && e.at.isAfter(since));
+  }
+
+  ChatThread threadWith(String patientId, {String? doctorId, String? facilityId, String subject = ''}) {
+    for (final t in threads) {
+      if (t.patientId == patientId && t.doctorId == doctorId && t.facilityId == facilityId) return t;
+    }
+    final t = ChatThread(id: _id('th'), patientId: patientId, doctorId: doctorId, facilityId: facilityId, subject: subject);
+    threads.add(t);
+    return t;
+  }
+
+  void sendMessage(String threadId, String text, {required bool fromPatient}) {
+    final t = threads.firstWhere((x) => x.id == threadId);
+    if (text.trim().isEmpty) throw StateError('اكتب الرسالة');
+    if (fromPatient && t.doctorId != null && !mayMessageDoctor(t.patientId, t.doctorId!)) {
+      throw StateError('الرسائل متاحة 14 يوماً بعد الكشف. احجز متابعة');
+    }
+    t.messages.add(ChatMessage(fromPatient: fromPatient, text: text.trim(), at: DateTime.now()));
+    if (!fromPatient) {
+      _notify(t.patientId, 'رسالة جديدة', '${t.doctorId != null ? doctor(t.doctorId!).name : facility(t.facilityId!).name}: ${text.trim()}');
+    }
+    notifyListeners();
+  }
+
+  List<ChatThread> threadsOfPatient(String patientId) => threads.where((t) => t.patientId == patientId && t.messages.isNotEmpty).toList()
+    ..sort((a, b) => b.lastAt.compareTo(a.lastAt));
+
+  List<ChatThread> threadsOfDoctor(String doctorId) => threads.where((t) => t.doctorId == doctorId && t.messages.isNotEmpty).toList()
+    ..sort((a, b) => b.lastAt.compareTo(a.lastAt));
+
+  List<ChatThread> threadsOfFacility(String facilityId) => threads.where((t) => t.facilityId == facilityId && t.messages.isNotEmpty).toList()
+    ..sort((a, b) => b.lastAt.compareTo(a.lastAt));
+
+  int unansweredFor({String? doctorId, String? facilityId}) => threads
+      .where((t) => (doctorId != null && t.doctorId == doctorId) || (facilityId != null && t.facilityId == facilityId))
+      .where((t) => t.messages.isNotEmpty && t.messages.last.fromPatient)
+      .length;
+
+  // ------------------------------------------- reschedule, waitlist, reminders
+
+  Appointment reschedule(String appointmentId, DateTime newStart) {
+    final a = appointments.firstWhere((x) => x.id == appointmentId);
+    if (a.status != ApptStatus.booked) throw StateError('لا يمكن تغيير موعد ${a.status == ApptStatus.done ? 'تم' : 'ملغي'}');
+    final b = book(a.patientId, a.doctorId, newStart, type: a.type, address: a.address);
+    cancelAppointment(a.id);
+    return b;
+  }
+
+  /// Tells the patient when an earlier slot frees up with this doctor.
+  void joinWaitlist(String patientId, String doctorId, DateTime before) {
+    if (waitlist.any((w) => w.patientId == patientId && w.doctorId == doctorId)) throw StateError('أنت بالفعل في قائمة الانتظار');
+    waitlist.add((patientId: patientId, doctorId: doctorId, before: before));
+    notifyListeners();
+  }
+
+  bool onWaitlist(String patientId, String doctorId) => waitlist.any((w) => w.patientId == patientId && w.doctorId == doctorId);
+
+  /// The day-before reminder; in production a push and an SMS.
+  void remindTomorrow() {
+    final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    for (final a in appointments.where((a) => a.status == ApptStatus.booked && _sameDay(a.start, tomorrow))) {
+      final title = 'تذكير: موعدك بكرة';
+      if (notifications.any((n) => n.patientId == a.patientId && n.title == title && n.body.contains(a.id))) continue;
+      _notify(a.patientId, title, '${doctor(a.doctorId).name} ${_when(a.start)} · ${a.id}');
+    }
+  }
+
+  void toggleFavorite(String accountPhone, String doctorId) {
+    final f = accountByPhone(accountPhone)!.favoriteDoctors;
+    if (!f.remove(doctorId)) f.add(doctorId);
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------- share code, vaccines
+
+  /// A short code the patient gives any doctor to open the record for 24 hours.
+  ShareCode createShareCode(String patientId) {
+    final code = List.generate(6, (_) => _random.nextInt(10)).join();
+    final c = ShareCode(code: code, patientId: patientId, expiresAt: DateTime.now().add(const Duration(hours: 24)));
+    shareCodes.add(c);
+    notifyListeners();
+    return c;
+  }
+
+  /// The doctor types the code; it grants one day of access and can be used once.
+  PatientRec openByShareCode(String doctorId, String code) {
+    final c = shareCodes.where((x) => x.code == code.trim() && !x.used && x.expiresAt.isAfter(DateTime.now())).toList();
+    if (c.isEmpty) throw StateError('الكود غير صحيح أو انتهت صلاحيته');
+    c.first.used = true;
+    grantConsent(c.first.patientId, doctorId, days: 1);
+    logAccess(c.first.patientId, doctor(doctorId).name, 'فتح الملف بكود من المريض');
+    return patient(c.first.patientId);
+  }
+
+  void addVaccination(String patientId, String name, DateTime date, {String place = ''}) {
+    if (name.trim().isEmpty) throw StateError('اكتب اسم التطعيم');
+    if (date.isAfter(DateTime.now())) throw StateError('التاريخ في المستقبل');
+    vaccinations.add(Vaccination(patientId: patientId, name: name.trim(), date: date, place: place.trim()));
+    notifyListeners();
+  }
+
+  List<Vaccination> vaccinationsOf(String patientId) =>
+      vaccinations.where((v) => v.patientId == patientId).toList()..sort((a, b) => b.date.compareTo(a.date));
+
+  SupportTicket openTicket(String patientId, String about, String text) {
+    if (text.trim().length < 10) throw StateError('اكتب التفاصيل (10 أحرف على الأقل)');
+    final t = SupportTicket(id: _id('tk'), patientId: patientId, about: about, text: text.trim(), at: DateTime.now());
+    tickets.add(t);
+    notifyListeners();
+    return t;
   }
 
   // ------------------------------------------------------------- reminders
@@ -502,7 +646,22 @@ class ClinicStore extends ChangeNotifier {
   }
 
   void cancelAppointment(String id) {
-    appointments.firstWhere((a) => a.id == id).status = ApptStatus.cancelled;
+    final a = appointments.firstWhere((x) => x.id == id);
+    a.status = ApptStatus.cancelled;
+    for (final w in waitlist.where((w) => w.doctorId == a.doctorId && w.patientId != a.patientId && a.start.isBefore(w.before) && a.start.isAfter(DateTime.now()))) {
+      _notify(w.patientId, 'فضي موعد أقرب', '${doctor(a.doctorId).name} ${_when(a.start)}. احجزه بسرعة قبل ما حد ياخده');
+    }
+    notifyListeners();
+  }
+
+  /// The doctor calls the next patient: the current one is done, the queue moves.
+  void callNext(String doctorId) {
+    final now = DateTime.now();
+    final today = appointmentsOfDoctorOn(doctorId, now).where((a) => a.status == ApptStatus.booked && a.type == VisitType.clinic).toList();
+    if (today.isEmpty) throw StateError('مفيش مرضى في الانتظار');
+    final next = today.first;
+    _notify(next.patientId, 'دورك دلوقتي', 'اتفضل على ${doctor(doctorId).name}');
+    if (today.length > 1) _notify(today[1].patientId, 'دورك قرّب', 'إنت الجاي عند ${doctor(doctorId).name}');
     notifyListeners();
   }
 
@@ -970,7 +1129,7 @@ class ClinicStore extends ChangeNotifier {
     encounters.clear();
     prescriptions.clear();
     orders.clear();
-    for (final l in <List<Object>>[reviews, refills, pharmacyOrders, consents, accessLog, notifications, externalRecords, vitals, reminders, smsOutbox, ads]) {
+    for (final l in <List<Object>>[reviews, refills, pharmacyOrders, consents, accessLog, notifications, externalRecords, vitals, reminders, smsOutbox, ads, threads, vaccinations, shareCodes, tickets, waitlist]) {
       l.clear();
     }
     _seq = 0;

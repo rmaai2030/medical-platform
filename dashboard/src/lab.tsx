@@ -42,6 +42,23 @@ function Orders({ type }: { type: 'lab' | 'radiology' }) {
         <h1>{type === 'lab' ? 'طلبات التحاليل' : 'طلبات الأشعة'}</h1>
         <button className="btn primary" onClick={() => setWalkIn(true)}>+ مريض في الفرع</button>
       </div>
+      {(() => {
+        const now = new Date();
+        const homes = all.filter((o) => o.homeAddress && o.status === 'scheduled' && o.scheduledAt && new Date(o.scheduledAt).toDateString() === now.toDateString())
+          .sort((a, b) => (a.scheduledAt ?? 0) - (b.scheduledAt ?? 0));
+        if (!homes.length) return null;
+        return (
+          <div className="card flat">
+            <h2 style={{ padding: '14px 16px' }}>🚗 زيارات سحب من البيوت النهارده ({homes.length})</h2>
+            {homes.map((o) => (
+              <div key={o.id} className="item" role="button" tabIndex={0} onClick={() => setOpen(o.id)} onKeyDown={(e) => e.key === 'Enter' && setOpen(o.id)}>
+                <span className="time">{fmtDayTime(o.scheduledAt!).split(' · ')[1]}</span>
+                <span style={{ flex: 1 }}><b>{store.patient(o.patientId).name}</b><div className="small mute">{o.homeAddress} · {o.tests.join('، ')}</div></span>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
       {walkIn && <WalkIn type={type} onClose={() => setWalkIn(false)} onOpen={(id) => { setWalkIn(false); setGroup('work'); setOpen(id); }} />}
       <div className="kpis">
         {GROUPS.map((x) => (
@@ -145,6 +162,7 @@ function LabResultEntry({ o }: { o: Order }) {
   const [notes, setNotes] = useState<string[]>([]);
   const [mismatch, setMismatch] = useState<string | null>(null);
   const [reviewed, setReviewed] = useState(false);
+  const [critical, setCritical] = useState(false);
   const [err, setErr] = useState('');
   const ctl = useRef<AbortController | null>(null);
 
@@ -201,7 +219,7 @@ function LabResultEntry({ o }: { o: Order }) {
       setErr('اسم المريض على التقرير مختلف. تأكد من التقرير أو اضغط "التقرير صحيح" قبل الإرسال.');
       return;
     }
-    guarded(() => store.submitLabResult(o.id, rows, { images: thumb ? [thumb] : [], aiAssisted: aiUsed, reviewed }), 'وصلت النتيجة للمريض والطبيب');
+    guarded(() => store.submitLabResult(o.id, rows, { images: thumb ? [thumb] : [], aiAssisted: aiUsed, reviewed, critical }), critical && o.doctorId ? 'وصلت النتيجة، واتبعت تنبيه عاجل للطبيب' : 'وصلت النتيجة للمريض والطبيب');
   };
 
   return (
@@ -273,6 +291,12 @@ function LabResultEntry({ o }: { o: Order }) {
         <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />
         راجعت كل القيم مع التقرير الأصلي، وهي صحيحة
       </label>
+      {o.doctorId && (
+        <label className="check">
+          <input type="checkbox" checked={critical} onChange={(e) => setCritical(e.target.checked)} />
+          فيه قيمة حرجة: نبّه الطبيب فوراً ({store.doctor(o.doctorId).name})
+        </label>
+      )}
       {err && !image && <div className="alert bad">{err}</div>}
       <button className="btn primary" style={{ alignSelf: 'flex-start', minHeight: 52 }} onClick={submit} disabled={!reviewed}>إرسال النتيجة للمريض والطبيب</button>
     </div>
@@ -306,8 +330,44 @@ function RadiologyReport({ o }: { o: Order }) {
 }
 
 function Catalog({ type }: { type: 'lab' | 'radiology' }) {
+  const store = useStore();
+  const facilityId = useFacilityId();
+  const [name, setName] = useState('');
+  const [price, setPrice] = useState('');
+  const [tests, setTests] = useState<string[]>([]);
+  const pkgs = store.packagesOf(facilityId);
   return (
     <>
+      {type === 'lab' && (
+        <>
+          <h1>الباقات</h1>
+          <div className="grid g2">
+            {pkgs.map((p) => (
+              <div key={p.id} className="card flat stack" style={{ gap: 4 }}>
+                <div className="spread"><b>{p.name}</b><b>{money(p.price)}</b></div>
+                <span className="small">{p.tests.join('، ')}</span>
+                <span className="small mute">بدون الباقة: {money(p.tests.reduce((s, t) => s + (LAB_PRICES[t] ?? 0), 0))}</span>
+                <button className="btn sm danger" style={{ alignSelf: 'flex-start' }} onClick={() => store.removePackage(p.id)}>حذف</button>
+              </div>
+            ))}
+          </div>
+          <div className="card stack">
+            <h3>باقة جديدة</h3>
+            <div className="row">
+              <input placeholder="اسم الباقة" value={name} onChange={(e) => setName(e.target.value)} aria-label="اسم الباقة" style={{ flex: 2, minWidth: 180 }} />
+              <input dir="ltr" placeholder="السعر" value={price} onChange={(e) => setPrice(e.target.value)} aria-label="السعر" style={{ flex: 1, minWidth: 100 }} />
+            </div>
+            <div className="row">
+              {LAB_TESTS.map((t) => (
+                <button key={t} className={`btn sm ${tests.includes(t) ? 'primary' : ''}`} onClick={() => setTests(tests.includes(t) ? tests.filter((x) => x !== t) : [...tests, t])}>{t}</button>
+              ))}
+            </div>
+            <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={() => {
+              if (guarded(() => store.addPackage(facilityId, name, tests, Number(price)), 'اتضافت الباقة وهتظهر للمرضى')) { setName(''); setPrice(''); setTests([]); }
+            }}>إضافة الباقة</button>
+          </div>
+        </>
+      )}
       <h1>{type === 'lab' ? 'التحاليل والأسعار' : 'أنواع الأشعة'}</h1>
       <p className="mute" style={{ margin: 0 }}>الأسعار للعرض على المريض فقط؛ الدفع يتم في المكان، ولا تحصيل داخل المنصة. الأسعار هنا وهمية للتجربة.</p>
       <div className="card flat scroll">

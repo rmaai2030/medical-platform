@@ -68,7 +68,7 @@ export function seedState(now = Date.now(), code: (prefix: string) => string): S
   const at = (days: number, hour = 0, minute = 0) => today + days * DAY + hour * 3_600_000 + minute * 60_000;
 
   const s: State = {
-    version: 4,
+    version: 5,
     seq: 100,
     accounts: [
       { id: 'acc-doc1', phone: '+201000000010', role: 'doctor', name: 'د. سامح عبد الرحمن', doctorId: 'doc-1' },
@@ -168,6 +168,28 @@ export function seedState(now = Date.now(), code: (prefix: string) => string): S
       { id: 'rv-4', appointmentId: 'seed-4', doctorId: 'doc-3', stars: 4, text: 'دقيق في الفحص', at: at(-3) },
     ],
     sms: [],
+    templates: [
+      {
+        id: 'tpl-1', doctorId: 'doc-1', name: 'نزلة معوية – بالغين', items: [
+          { drugId: 'd1', name: 'Panadol 500mg', ingredient: 'Paracetamol', strength: '500mg', form: 'أقراص', dose: 'قرص', frequency: 'كل 8 ساعات', duration: '3 أيام', instructions: 'بعد الأكل', substitution: true, manual: false, qty: 1, dispensed: 0 },
+          { drugId: 'd15', name: 'Antinal 200mg', ingredient: 'Nifuroxazide', strength: '200mg', form: 'كبسول', dose: 'كبسولة', frequency: '3 مرات يومياً', duration: '5 أيام', instructions: '', substitution: true, manual: false, qty: 1, dispensed: 0 },
+        ],
+      },
+    ],
+    threads: [
+      { id: 'th-1', patientId: 'pat-2', doctorId: 'doc-1', messages: [{ fromPatient: true, text: 'السخونية نزلت بس لسه فيه مغص خفيف، أكمّل العلاج؟', at: at(0, 9, 30) }] },
+      { id: 'th-2', patientId: 'pat-2', facilityId: 'ph-1', messages: [{ fromPatient: true, text: 'محلول الجفاف عندكم بطعم البرتقال؟', at: at(0, 10, 5) }] },
+    ],
+    pharmacyOrders: [
+      { id: 'po-1', patientId: 'pat-2', facilityId: 'ph-1', rxId: 'rx-2', delivery: true, address: 'شارع الترعة 12، المنصورة', at: at(0, 10), status: 'sent' },
+      { id: 'po-2', patientId: 'pat-5', facilityId: 'ph-1', photoNote: 'صورة روشتة ورقية من مستشفى المنصورة العام: Augmentin 1g + Brufen 400', delivery: false, address: '', at: at(0, 11), status: 'sent' },
+    ],
+    alerts: [],
+    packages: [
+      { id: 'pk-1', facilityId: 'lab-1', name: 'باقة متابعة السكر', tests: ['سكر صائم', 'سكر تراكمي HbA1c', 'وظائف كلى'], price: 380 },
+      { id: 'pk-2', facilityId: 'lab-1', name: 'الفحص الشامل', tests: ['صورة دم كاملة CBC', 'سكر صائم', 'وظائف كلى', 'وظائف كبد', 'دهون ثلاثية وكوليسترول'], price: 700 },
+    ],
+    shareCodes: [{ code: '482913', patientId: 'pat-4', expiresAt: at(1), used: false }],
   };
 
   // History: Ahmed's visit three weeks ago, its dispensed prescription and completed labs.
@@ -186,6 +208,15 @@ export function seedState(now = Date.now(), code: (prefix: string) => string): S
       { test: 'Platelets', value: '245', unit: '10³/µL', range: '150 – 400', flag: 'normal' },
       { test: 'HbA1c', value: '7.4', unit: '%', range: '< 7.0 (مستهدف)', flag: 'high' },
     ],
+  });
+  s.orders.push({
+    id: 'ord-0', code: code('LB'), type: 'lab', patientId: 'pat-1', doctorId: 'doc-1', facilityId: 'lab-1', tests: ['سكر تراكمي HbA1c'],
+    createdAt: at(-110, 18), status: 'ready', resultAt: at(-109, 12), images: [], reviewedBy: 'معمل النور للتحاليل',
+    rows: [{ test: 'HbA1c', value: '8.3', unit: '%', range: '< 7.0 (مستهدف)', flag: 'high' }],
+  });
+  s.orders.push({
+    id: 'ord-home', code: code('LB'), type: 'lab', patientId: 'pat-3', facilityId: 'lab-1', tests: ['سكر صائم', 'وظائف كلى'],
+    createdAt: at(-1, 20), status: 'scheduled', scheduledAt: at(0, 9, 30), homeAddress: 'شارع المشاية 40، الدور الثالث، المنصورة', images: [],
   });
   s.encounters.push({ id: 'enc-1', patientId: 'pat-1', doctorId: 'doc-1', at: past, complaint: 'صداع ودوخة صباحاً', diagnosis: 'ارتفاع ضغط الدم – متابعة، سكر النوع الثاني', notes: '', rxId: 'rx-1', orderIds: ['ord-1'] });
 

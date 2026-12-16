@@ -27,6 +27,8 @@ class Account {
 
   /// The profile the app is showing now: the account's own, or a family member's.
   String? activePatientId;
+
+  final Set<String> favoriteDoctors = {};
 }
 
 class PatientRec {
@@ -159,7 +161,13 @@ class Facility {
     this.perSlot = 2,
     this.homeCollection = false,
     this.stock = const [],
+    this.packages = const [],
+    this.prices = const {},
   });
+  final List<LabPackage> packages;
+
+  /// Price of each test or scan, shown to the patient; paid at the branch.
+  final Map<String, int> prices;
   final String id;
   final String name;
   final FacilityType type;
@@ -432,9 +440,14 @@ extension PharmacyOrderLabel on PharmacyOrderStatus {
 /// The patient sends a prescription to a pharmacy to prepare or deliver.
 /// Payment is made to the pharmacy on pickup or delivery, never in the app.
 class PharmacyOrder {
-  PharmacyOrder({required this.id, required this.rxId, required this.pharmacyId, required this.delivery, required this.address, required this.at});
+  PharmacyOrder({required this.id, this.rxId, required this.patientId, required this.pharmacyId, required this.delivery, required this.address, required this.at, this.photo, this.note = ''});
   final String id;
-  final String rxId;
+
+  /// Null when the patient sent a photo of a paper prescription instead.
+  final String? rxId;
+  final String patientId;
+  final List<int>? photo;
+  final String note;
   final String pharmacyId;
   final bool delivery;
   final String address;
@@ -549,4 +562,57 @@ class SearchIntent {
   final String? gender; // male | female
   final bool fromSymptom;
   final List<String> understood;
+}
+
+/// A conversation between a patient and a doctor (after a visit) or a pharmacy (about an order).
+class ChatThread {
+  ChatThread({required this.id, required this.patientId, this.doctorId, this.facilityId, required this.subject});
+  final String id;
+  final String patientId;
+  final String? doctorId;
+  final String? facilityId;
+  final String subject;
+  final List<ChatMessage> messages = [];
+  DateTime get lastAt => messages.isEmpty ? DateTime(2000) : messages.last.at;
+}
+
+class ChatMessage {
+  ChatMessage({required this.fromPatient, required this.text, required this.at});
+  final bool fromPatient;
+  final String text;
+  final DateTime at;
+  bool read = false;
+}
+
+class Vaccination {
+  const Vaccination({required this.patientId, required this.name, required this.date, this.place = ''});
+  final String patientId;
+  final String name;
+  final DateTime date;
+  final String place;
+}
+
+class LabPackage {
+  const LabPackage({required this.name, required this.tests, required this.price});
+  final String name;
+  final List<String> tests;
+  final int price; // paid at the lab
+}
+
+class ShareCode {
+  ShareCode({required this.code, required this.patientId, required this.expiresAt});
+  final String code;
+  final String patientId;
+  final DateTime expiresAt;
+  bool used = false;
+}
+
+class SupportTicket {
+  SupportTicket({required this.id, required this.patientId, required this.about, required this.text, required this.at});
+  final String id;
+  final String patientId;
+  final String about;
+  final String text;
+  final DateTime at;
+  String status = 'مفتوحة';
 }

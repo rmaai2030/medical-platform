@@ -1,7 +1,7 @@
 import { DRUGS, seedState } from './seed';
 import type {
   Account, Appointment, ApptStatus, DispenseAction, Doctor, Drug, Encounter, Order, OrderType, Patient, Prescription,
-  Ad, ResultRow, RxItem, State, SubStatus,
+  Ad, PharmacyOrderStatus, ResultRow, RxItem, State, SubStatus, Thread, Vitals,
 } from './types';
 import { orderFlow, RX_STATUS } from './types';
 
@@ -17,7 +17,7 @@ export function toIntl(raw: string): string | null {
   return /^01[0125][0-9]{8}$/.test(d) ? `+2${d}` : null;
 }
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
-const STORAGE_KEY = 'medical-dashboard-demo-v4';
+const STORAGE_KEY = 'medical-dashboard-demo-v5';
 
 /** A rule refused the action. The message is Arabic and safe to show. */
 export class RuleError extends Error {}
@@ -65,7 +65,7 @@ export class Store {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return null;
       const s = JSON.parse(raw) as State;
-      return s.version === 4 ? s : null;
+      return s.version === 5 ? s : null;
     } catch {
       return null;
     }
@@ -335,6 +335,8 @@ export class Store {
     labId?: string;
     radTests?: string[];
     radId?: string;
+    vitals?: Vitals;
+    followUpAfterDays?: number;
   }): Encounter {
     if (!this.doctorMayOpen(v.doctorId, v.patientId)) throw new RuleError('لا يوجد موعد أو موافقة تسمح بفتح ملف هذا المريض');
     if (!v.diagnosis.trim()) throw new RuleError('اكتب التشخيص أولاً');
@@ -356,8 +358,15 @@ export class Store {
     if (v.radTests?.length && v.radId) orderIds.push(this.newOrder('radiology', v.patientId, v.radId, v.radTests, v.doctorId).id);
     const e: Encounter = {
       id: this.id('enc'), patientId: v.patientId, doctorId: v.doctorId, at: now, complaint: v.complaint, diagnosis: v.diagnosis,
-      notes: v.notes ?? '', rxId, orderIds,
+      notes: v.notes ?? '', rxId, orderIds, vitals: v.vitals,
     };
+    if (v.followUpAfterDays) {
+      const slot = this.nextFree(v.doctorId, now + v.followUpAfterDays * DAY);
+      if (slot) {
+        this.book(v.patientId, v.doctorId, slot);
+        e.followUp = slot;
+      }
+    }
     this.state.encounters.push(e);
     if (v.appointmentId) {
       const a = this.state.appointments.find((x) => x.id === v.appointmentId);
@@ -489,7 +498,7 @@ export class Store {
   }
 
   /** A lab result is released only after a person at the lab has reviewed the values. */
-  submitLabResult(id: string, rows: ResultRow[], opts: { images: string[]; aiAssisted: boolean; reviewed: boolean }) {
+  submitLabResult(id: string, rows: ResultRow[], opts: { images: string[]; aiAssisted: boolean; reviewed: boolean; critical?: boolean }) {
     const o = this.order(id)!;
     if (o.status === 'cancelled') throw new RuleError('الطلب ملغي');
     const clean = rows.filter((r) => r.test.trim() && r.value.trim());
@@ -502,6 +511,11 @@ export class Store {
     o.status = 'ready';
     o.resultAt = Date.now();
     this.log(`إصدار نتيجة ${o.code}${opts.aiAssisted ? ' (بمساعدة الذكاء الاصطناعي ومراجعة بشرية)' : ''}`, o.patientId);
+    if (opts.critical && o.doctorId) {
+      const flagged = clean.filter((r) => r.flag === 'high' || r.flag === 'low').map((r) => `${r.test} ${r.value} ${r.unit}`).join('، ');
+      this.state.alerts.push({ id: this.id('al'), doctorId: o.doctorId, patientId: o.patientId, orderId: o.id, text: flagged || o.tests.join('، '), at: Date.now(), seen: false });
+      this.log(`تنبيه نتيجة حرجة للطبيب ${o.code}`, o.patientId);
+    }
     this.changed();
   }
 
@@ -640,6 +654,127 @@ export class Store {
 
   adsFor(governorate?: string) {
     return this.state.ads.filter((a) => a.status === 'approved' && (!a.governorate || a.governorate === governorate));
+  }
+
+  // ------------------------------------------------------ rx templates
+
+  templatesOf(doctorId: string) {
+    return this.state.templates.filter((t) => t.doctorId === doctorId);
+  }
+
+  saveTemplate(doctorId: string, name: string, items: RxItem[]) {
+    if (!name.trim()) throw new RuleError('اكتب اسماً للقالب');
+    if (!items.length) throw new RuleError('أضف أدوية أولاً');
+    this.state.templates.push({ id: this.id('tpl'), doctorId, name: name.trim(), items: items.map((i) => ({ ...i, dispensed: 0 })) });
+    this.changed();
+  }
+
+  deleteTemplate(id: string) {
+    this.state.templates = this.state.templates.filter((t) => t.id !== id);
+    this.changed();
+  }
+
+  // --------------------------------------------------- clinic queue
+
+  /** Someone at the clinic without a booking: registered and put in today's queue. */
+  clinicWalkIn(doctorId: string, patientId: string): Appointment {
+    const a: Appointment = { id: this.id('apt'), patientId, doctorId, start: Date.now(), status: 'arrived' };
+    this.state.appointments.push(a);
+    this.log('مريض حضر العيادة بدون حجز', patientId);
+    this.changed();
+    return a;
+  }
+
+  /** Who is called next: the earliest arrived patient, else the earliest booked one. */
+  nextInQueue(doctorId: string): Appointment | undefined {
+    const today = this.appointmentsOn(doctorId, Date.now());
+    return today.find((a) => a.status === 'arrived') ?? today.find((a) => a.status === 'booked');
+  }
+
+  // ------------------------------------------------------------ messages
+
+  threadsFor(who: { doctorId?: string; facilityId?: string }) {
+    return this.state.threads
+      .filter((t) => (who.doctorId && t.doctorId === who.doctorId) || (who.facilityId && t.facilityId === who.facilityId))
+      .sort((a, b) => (b.messages.at(-1)?.at ?? 0) - (a.messages.at(-1)?.at ?? 0));
+  }
+
+  unanswered(who: { doctorId?: string; facilityId?: string }) {
+    return this.threadsFor(who).filter((t) => t.messages.at(-1)?.fromPatient).length;
+  }
+
+  reply(threadId: string, text: string) {
+    const t = this.state.threads.find((x) => x.id === threadId) as Thread;
+    if (!text.trim()) throw new RuleError('اكتب الرد');
+    t.messages.push({ fromPatient: false, text: text.trim(), at: Date.now() });
+    this.log('رد على رسالة مريض', t.patientId);
+    this.changed();
+  }
+
+  // ------------------------------------------------- pharmacy orders
+
+  pharmacyOrdersOf(facilityId: string) {
+    return this.state.pharmacyOrders.filter((o) => o.facilityId === facilityId).sort((a, b) => b.at - a.at);
+  }
+
+  setPharmacyOrder(id: string, status: PharmacyOrderStatus) {
+    const o = this.state.pharmacyOrders.find((x) => x.id === id)!;
+    o.status = status;
+    this.log(`تحديث طلب صيدلية: ${status}`, o.patientId);
+    this.changed();
+  }
+
+  // ------------------------------------------- critical results, trends
+
+  alertsFor(doctorId: string) {
+    return this.state.alerts.filter((a) => a.doctorId === doctorId && !a.seen);
+  }
+
+  seeAlert(id: string) {
+    this.state.alerts.find((a) => a.id === id)!.seen = true;
+    this.changed();
+  }
+
+  /** Earlier values of the same test for this patient, newest first. */
+  history(patientId: string, test: string, beforeOrderId: string) {
+    const out: { value: string; unit: string; at: number }[] = [];
+    for (const o of this.state.orders) {
+      if (o.patientId !== patientId || o.id === beforeOrderId || !o.rows || !o.resultAt) continue;
+      for (const r of o.rows) if (r.test.toLowerCase() === test.toLowerCase()) out.push({ value: r.value, unit: r.unit, at: o.resultAt });
+    }
+    return out.sort((a, b) => b.at - a.at);
+  }
+
+  // ------------------------------------------------------- packages
+
+  packagesOf(facilityId: string) {
+    return this.state.packages.filter((p) => p.facilityId === facilityId);
+  }
+
+  addPackage(facilityId: string, name: string, tests: string[], price: number) {
+    if (!name.trim()) throw new RuleError('اكتب اسم الباقة');
+    if (tests.length < 2) throw new RuleError('الباقة لازم يكون فيها تحليلين على الأقل');
+    if (!(price > 0)) throw new RuleError('اكتب سعراً صحيحاً');
+    this.state.packages.push({ id: this.id('pk'), facilityId, name: name.trim(), tests, price: Math.round(price) });
+    this.changed();
+  }
+
+  removePackage(id: string) {
+    this.state.packages = this.state.packages.filter((p) => p.id !== id);
+    this.changed();
+  }
+
+  // ---------------------------------------------------- share codes
+
+  /** A code from the patient's app opens the record once, for one day. */
+  openByShareCode(doctorId: string, code: string): Patient {
+    const c = this.state.shareCodes.find((x) => x.code === code.trim() && !x.used && x.expiresAt > Date.now());
+    if (!c) throw new RuleError('الكود غير صحيح أو انتهت صلاحيته');
+    c.used = true;
+    this.state.consents.push({ id: this.id('cns'), patientId: c.patientId, doctorId, scope: 'full', grantedAt: Date.now(), expiresAt: Date.now() + DAY });
+    this.log('فتح الملف بكود من المريض', c.patientId);
+    this.changed();
+    return this.patient(c.patientId);
   }
 
   // -------------------------------------------------------------- admin

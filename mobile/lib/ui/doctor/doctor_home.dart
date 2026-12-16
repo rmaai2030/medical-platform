@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../clinic/models.dart';
 import '../kit.dart';
 import '../patient/patient_records.dart';
+import '../patient/more.dart';
 import 'visit_screen.dart';
 
 class DoctorHome extends StatelessWidget {
@@ -35,6 +36,34 @@ class DoctorHome extends StatelessWidget {
               _Stat(label: 'روشتات صُرفت', value: issued.isEmpty ? '–' : '$dispensed من ${issued.length}'),
             ],
           ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                key: const Key('call-next'),
+                icon: const Icon(Icons.campaign_outlined),
+                label: const Text('نادي اللي بعده'),
+                onPressed: () => runGuarded(context, () => store.callNext(doctorId), success: 'وصل إشعار للمريض إن دوره جه'),
+              ),
+              OutlinedButton.icon(
+                key: const Key('open-by-code'),
+                icon: const Icon(Icons.key_outlined),
+                label: const Text('فتح ملف بكود المريض'),
+                onPressed: () async {
+                  final code = await askText(context, title: 'الكود اللي مع المريض (6 أرقام)');
+                  if (code == null || !context.mounted) return;
+                  try {
+                    final p = store.openByShareCode(doctorId, code);
+                    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => VisitScreen(patientId: p.id)));
+                  } on StateError catch (e) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+                  }
+                },
+              ),
+            ],
+          ),
+          ..._messages(context, doctorId),
           SectionTitle('مواعيد اليوم (${fmtDay(now)})'),
           if (today.isEmpty) const EmptyNote('لا توجد مواعيد اليوم.'),
           for (final a in today)
@@ -72,6 +101,25 @@ class DoctorHome extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  List<Widget> _messages(BuildContext context, String doctorId) {
+    final store = ClinicScope.of(context);
+    final list = store.threadsOfDoctor(doctorId);
+    if (list.isEmpty) return const [];
+    return [
+      SectionTitle('رسائل المرضى (${store.unansweredFor(doctorId: doctorId)} بدون رد)'),
+      for (final t in list.take(5))
+        Card(
+          child: ListTile(
+            key: Key('doc-thread-${t.id}'),
+            leading: Icon(t.messages.last.fromPatient ? Icons.mark_chat_unread_outlined : Icons.chat_outlined),
+            title: Text(store.patient(t.patientId).fullName),
+            subtitle: Text(t.messages.last.text, maxLines: 1, overflow: TextOverflow.ellipsis),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ChatScreen(threadId: t.id, asPatient: false))),
+          ),
+        ),
+    ];
   }
 
   List<Widget> _refills(BuildContext context, String doctorId) {

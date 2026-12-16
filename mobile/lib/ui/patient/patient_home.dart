@@ -7,6 +7,7 @@ import '../common.dart';
 import '../kit.dart';
 import 'booking.dart';
 import 'health.dart';
+import 'more.dart';
 import 'service_booking.dart';
 import 'patient_records.dart';
 
@@ -179,6 +180,14 @@ class _Services extends StatelessWidget {
           onTap: () => open(const MyPrescriptionsScreen()),
         ),
         _Tile(key: const Key('tile-results'), icon: Icons.science_outlined, title: 'التحاليل والأشعة', onTap: () => open(const MyOrdersScreen())),
+        _Tile(
+          key: const Key('tile-messages'),
+          icon: Icons.chat_outlined,
+          title: 'رسائلي مع الدكتور والصيدلية',
+          badge: store.threadsOfPatient(patientId).where((t) => !t.messages.last.fromPatient).isEmpty ? null : '${store.threadsOfPatient(patientId).where((t) => !t.messages.last.fromPatient).length}',
+          onTap: () => open(const MessagesScreen()),
+        ),
+        _Tile(key: const Key('tile-photo-rx'), icon: Icons.add_a_photo_outlined, title: 'روشتة ورقية؟ ابعت صورتها لصيدلية', onTap: () => open(const PhotoToPharmacyScreen())),
         _Tile(key: const Key('tile-book-lab'), icon: Icons.biotech_outlined, title: 'احجز تحليل أو أشعة (في الفرع أو البيت)', onTap: () => open(const BookFacilityScreen())),
         _Tile(key: const Key('tile-record'), icon: Icons.folder_shared_outlined, title: 'ملفي الطبي', onTap: () => open(const MedicalRecordScreen())),
         const SectionTitle('صحتي'),
@@ -186,7 +195,10 @@ class _Services extends StatelessWidget {
         _Tile(key: const Key('tile-vitals'), icon: Icons.monitor_heart_outlined, title: 'قياسات الضغط والسكر والوزن', onTap: () => open(const VitalsScreen())),
         _Tile(key: const Key('tile-emergency'), icon: Icons.emergency_outlined, title: 'كارت الطوارئ والتأمين', onTap: () => open(const EmergencyCardScreen())),
         _Tile(key: const Key('tile-family'), icon: Icons.family_restroom, title: 'ملفات الأسرة', onTap: () => open(const FamilyScreen())),
+        _Tile(key: const Key('tile-vaccines'), icon: Icons.vaccines_outlined, title: 'سجل التطعيمات', onTap: () => open(const VaccinationsScreen())),
+        _Tile(key: const Key('tile-share'), icon: Icons.key_outlined, title: 'كود لفتح ملفك عند أي دكتور', onTap: () => open(const ShareCodeScreen())),
         _Tile(key: const Key('tile-privacy'), icon: Icons.lock_outline, title: 'الخصوصية: مين يشوف ملفي', onTap: () => open(const PrivacyScreen())),
+        _Tile(key: const Key('tile-support'), icon: Icons.support_agent, title: 'المساعدة والشكاوى', onTap: () => open(const SupportScreen())),
       ],
     );
   }

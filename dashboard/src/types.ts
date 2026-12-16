@@ -93,6 +93,68 @@ export interface Encounter {
   notes: string;
   rxId?: string;
   orderIds: string[];
+  vitals?: Vitals;
+  followUp?: number; // start of the follow-up appointment booked at the end of the visit
+}
+
+export interface Vitals {
+  bp?: string; // "130/85"
+  pulse?: string;
+  temp?: string;
+  weight?: string;
+}
+
+export interface RxTemplate {
+  id: string;
+  doctorId: string;
+  name: string;
+  items: RxItem[];
+}
+
+export interface ChatMsg {
+  fromPatient: boolean;
+  text: string;
+  at: number;
+}
+
+export interface Thread {
+  id: string;
+  patientId: string;
+  doctorId?: string;
+  facilityId?: string;
+  messages: ChatMsg[];
+}
+
+export type PharmacyOrderStatus = 'sent' | 'preparing' | 'ready' | 'delivering' | 'done' | 'unavailable';
+
+export interface PharmacyOrder {
+  id: string;
+  patientId: string;
+  facilityId: string;
+  rxId?: string; // absent: the patient sent a photo of a paper prescription
+  photoNote?: string;
+  delivery: boolean;
+  address: string;
+  at: number;
+  status: PharmacyOrderStatus;
+}
+
+export interface Alert {
+  id: string;
+  doctorId: string;
+  patientId: string;
+  orderId: string;
+  text: string;
+  at: number;
+  seen: boolean;
+}
+
+export interface LabPackage {
+  id: string;
+  facilityId: string;
+  name: string;
+  tests: string[];
+  price: number;
 }
 
 export interface Drug {
@@ -200,6 +262,8 @@ export interface Order {
   scheduledAt?: number;
   /** Set when the patient walked into the branch without a booking. */
   walkIn?: boolean;
+  /** Sample taken at the patient's home, at this address. */
+  homeAddress?: string;
   rows?: ResultRow[];
   report?: string;
   images: string[]; // small JPEG data URLs (demo); files in object storage in production
@@ -316,4 +380,10 @@ export interface State {
   ads: Ad[];
   reviews: Review[];
   sms: SmsLog[];
+  templates: RxTemplate[];
+  threads: Thread[];
+  pharmacyOrders: PharmacyOrder[];
+  alerts: Alert[];
+  packages: LabPackage[];
+  shareCodes: { code: string; patientId: string; expiresAt: number; used: boolean }[];
 }

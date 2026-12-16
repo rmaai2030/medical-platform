@@ -77,6 +77,7 @@ class DemoApi implements PlatformApi {
       }
     }
     _loggedInPhone = phone;
+    store.remindTomorrow();
   }
 
   @override

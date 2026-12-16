@@ -4,6 +4,7 @@ import '../../clinic/models.dart';
 import '../../clinic/store.dart';
 import '../common.dart';
 import '../kit.dart';
+import 'more.dart';
 
 // ------------------------------------------------------------- reminders
 
@@ -729,6 +730,7 @@ class _AddExternalRecordScreenState extends State<AddExternalRecordScreen> {
   final _note = TextEditingController();
   String _kind = 'تحليل';
   DateTime _date = DateTime.now();
+  List<int>? _photo;
 
   @override
   void dispose() {
@@ -765,14 +767,23 @@ class _AddExternalRecordScreenState extends State<AddExternalRecordScreen> {
           const SizedBox(height: 12),
           TextField(controller: _note, minLines: 3, maxLines: 8, decoration: const InputDecoration(labelText: 'النتيجة أو الملاحظات')),
           const SizedBox(height: 8),
-          Text('رفع صورة التقرير بالكاميرا متاح في النسخة الكاملة. التقارير اللي بتضيفها بتظهر للطبيب على إنها "أضافها المريض".',
-              style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 4),
+          OutlinedButton.icon(
+            key: const Key('ext-photo'),
+            icon: Icon(_photo == null ? Icons.add_a_photo_outlined : Icons.check_circle),
+            label: Text(_photo == null ? 'صوّر التقرير' : 'اتضافت الصورة، غيّرها'),
+            onPressed: () async {
+              final p = await pickPhoto(context);
+              if (p != null) setState(() => _photo = p);
+            },
+          ),
+          Text('التقارير اللي بتضيفها بتظهر للطبيب على إنها «أضافها المريض».', style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 24),
           BusyButton(
             label: 'حفظ في ملفي',
             busy: false,
             onPressed: () => runGuarded(context, () {
-              ClinicScope.of(context).addExternalRecord(activePatientId(context), title: _title.text, kind: _kind, date: _date, note: _note.text);
+              ClinicScope.of(context).addExternalRecord(activePatientId(context), title: _title.text, kind: _kind, date: _date, note: _note.text, image: _photo);
               Navigator.pop(context);
             }, success: 'اتضاف التقرير لملفك'),
           ),

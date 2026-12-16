@@ -80,9 +80,16 @@ void seedDemo(ClinicStore s) {
   s.facilities['ph-2'] = const Facility(id: 'ph-2', name: 'صيدلية الرحمة', type: FacilityType.pharmacy, city: 'طلخا', address: 'شارع المحطة', phone: '0502222222',
       stock: ['Panadol', 'Antinal']);
   s.facilities['lab-1'] = const Facility(id: 'lab-1', name: 'معمل النور للتحاليل', type: FacilityType.lab, city: 'المنصورة', address: 'شارع قناة السويس', phone: '0503333333',
-      openHour: 8, closeHour: 22, slotMinutes: 15, perSlot: 3, homeCollection: true);
+      openHour: 8, closeHour: 22, slotMinutes: 15, perSlot: 3, homeCollection: true,
+      prices: {'صورة دم كاملة CBC': 120, 'سكر صائم': 40, 'سكر تراكمي HbA1c': 180, 'وظائف كلى': 220, 'وظائف كبد': 250,
+        'دهون ثلاثية وكوليسترول': 200, 'تحليل بول كامل': 60, 'هرمون الغدة الدرقية TSH': 200, 'فيتامين د': 450},
+      packages: [
+        LabPackage(name: 'باقة متابعة السكر', tests: ['سكر صائم', 'سكر تراكمي HbA1c', 'وظائف كلى'], price: 380),
+        LabPackage(name: 'الفحص الشامل', tests: ['صورة دم كاملة CBC', 'سكر صائم', 'وظائف كلى', 'وظائف كبد', 'دهون ثلاثية وكوليسترول'], price: 700),
+      ]);
   s.facilities['rad-1'] = const Facility(id: 'rad-1', name: 'مركز الدلتا للأشعة', type: FacilityType.radiology, city: 'المنصورة', address: 'شارع الجلاء', phone: '0504444444',
-      openHour: 10, closeHour: 22, slotMinutes: 30, perSlot: 1);
+      openHour: 10, closeHour: 22, slotMinutes: 30, perSlot: 1,
+      prices: {'أشعة عادية على الصدر': 150, 'سونار على البطن والحوض': 300, 'أشعة مقطعية على المخ': 900, 'رنين مغناطيسي على الركبة': 1500, 'إيكو على القلب': 500});
 
   final p1 = PatientRec(
     id: 'pat-1', code: s.newPatientCode(), fullName: 'أحمد محمود عبد الله', birthDate: DateTime(1978, 4, 9), gender: 'male',
@@ -170,6 +177,11 @@ void seedDemo(ClinicStore s) {
     s.vitals.add(Vital(patientId: p1.id, kind: VitalKind.bloodPressure, value: 150 - (6 - i) * 3.0, value2: 95 - (6 - i) * 1.5, at: at));
     s.vitals.add(Vital(patientId: p1.id, kind: VitalKind.sugar, value: 180 - (6 - i) * 7.0, at: at));
   }
+  // Mona asked Dr. Sameh a question after yesterday's visit.
+  final th = s.threadWith(p2.id, doctorId: 'doc-1', subject: 'بعد كشف امبارح');
+  th.messages.add(ChatMessage(fromPatient: true, text: 'السخونية نزلت بس لسه فيه مغص خفيف، أكمّل العلاج؟', at: now.subtract(const Duration(hours: 3))));
+  s.vaccinations.add(Vaccination(patientId: p1.id, name: 'الإنفلونزا الموسمية', date: DateTime(now.year - 1, 10, 20), place: 'وحدة صحة المنصورة'));
+
   s.reminders.add(MedReminder(id: s.nextId('rem'), patientId: p1.id, name: 'Concor 5mg', times: [8], note: 'بعد الفطار'));
   s.reminders.add(MedReminder(id: s.nextId('rem'), patientId: p1.id, name: 'Glucophage 500mg', times: [9, 21], note: 'مع الأكل'));
 

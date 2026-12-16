@@ -244,3 +244,61 @@ describe('competitor features', () => {
     expect(understandByRules('أرخص دكتور جلدية', sp, []).sort).toBe('fee');
   });
 });
+
+describe('second round', () => {
+  it('templates, vitals and a follow-up booked at the end of the visit', () => {
+    const s = new Store(false);
+    s.login('acc-doc1');
+    const before = s.state.appointments.length;
+    s.saveTemplate('doc-1', 'برد', [s.templatesOf('doc-1')[0].items[0]]);
+    expect(s.templatesOf('doc-1')).toHaveLength(2);
+    const appt = s.state.appointments.find((a) => a.doctorId === 'doc-1' && a.status === 'booked')!;
+    const e = s.finishVisit({ doctorId: 'doc-1', patientId: appt.patientId, appointmentId: appt.id, complaint: 'x', diagnosis: 'y', items: [], vitals: { bp: '130/85' }, followUpAfterDays: 14 });
+    expect(e.vitals?.bp).toBe('130/85');
+    expect(e.followUp).toBeGreaterThan(Date.now() + 13 * 86_400_000);
+    expect(s.state.appointments.length).toBe(before + 1);
+  });
+
+  it('critical lab value alerts the requesting doctor', () => {
+    const s = new Store(false);
+    s.login('acc-lab1');
+    const o = s.state.orders.find((x) => x.facilityId === 'lab-1' && x.status !== 'ready' && x.doctorId)!;
+    s.submitLabResult(o.id, [{ test: 'Potassium', value: '6.8', unit: 'mmol/L', range: '3.5 – 5.1', flag: 'high' }], { images: [], aiAssisted: false, reviewed: true, critical: true });
+    expect(s.alertsFor(o.doctorId!)).toHaveLength(1);
+    expect(s.alertsFor(o.doctorId!)[0].text).toContain('6.8');
+  });
+
+  it('trend: the earlier HbA1c is found', () => {
+    const s = new Store(false);
+    expect(s.history('pat-1', 'HbA1c', 'ord-1')[0].value).toBe('8.3');
+  });
+
+  it('share code opens once; messages and pharmacy orders flow', () => {
+    const s = new Store(false);
+    s.login('acc-doc1');
+    expect(s.doctorMayOpen('doc-1', 'pat-4')).toBe(false);
+    s.openByShareCode('doc-1', '482913');
+    expect(s.doctorMayOpen('doc-1', 'pat-4')).toBe(true);
+    expect(() => s.openByShareCode('doc-1', '482913')).toThrow();
+    expect(s.unanswered({ doctorId: 'doc-1' })).toBe(1);
+    s.reply('th-1', 'كمّلي العلاج');
+    expect(s.unanswered({ doctorId: 'doc-1' })).toBe(0);
+    s.setPharmacyOrder('po-1', 'preparing');
+    expect(s.pharmacyOrdersOf('ph-1').find((o) => o.id === 'po-1')!.status).toBe('preparing');
+  });
+
+  it('clinic walk-in joins the queue first', () => {
+    const s = new Store(false);
+    s.login('acc-doc1');
+    const a = s.clinicWalkIn('doc-1', 'pat-5');
+    expect(a.status).toBe('arrived');
+    expect(s.nextInQueue('doc-1')!.status).toBe('arrived');
+  });
+
+  it('packages need two tests and a price', () => {
+    const s = new Store(false);
+    expect(() => s.addPackage('lab-1', 'x', ['سكر صائم'], 100)).toThrow();
+    s.addPackage('lab-1', 'باقة الغدة', ['هرمون الغدة الدرقية TSH', 'فيتامين د'], 550);
+    expect(s.packagesOf('lab-1')).toHaveLength(3);
+  });
+});

@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { ProviderAds } from './ads';
+import { Inbox } from './messages';
 import { DRUGS } from './seed';
-import type { DispenseAction, Prescription } from './types';
+import type { DispenseAction, PharmacyOrderStatus, Prescription } from './types';
 import type { Page } from './App';
 import { Bars, Chip, Empty, Info, Kpi, RxChip, fmtDate, fmtDayTime, guarded, toast, useStore } from './ui';
 
 export function pharmacyPages(): Page[] {
   return [
     { id: 'dispense', label: 'صرف روشتة', icon: 'rx', render: () => <Dispense /> },
+    { id: 'incoming', label: 'طلبات المرضى', icon: 'list', render: () => <Incoming />, badge: (s) => s.state.pharmacyOrders.filter((o) => o.facilityId === s.current?.facilityId && o.status === 'sent').length },
+    { id: 'messages', label: 'الرسائل', icon: 'msg', render: () => <PharmacyInbox />, badge: (s) => s.unanswered({ facilityId: s.current?.facilityId }) },
     { id: 'history', label: 'سجل الروشتات', icon: 'list', render: () => <History /> },
     { id: 'stock', label: 'المخزون والتوافر', icon: 'box', render: () => <Stock /> },
     { id: 'reports', label: 'التقارير', icon: 'chart', render: () => <Reports /> },
@@ -16,6 +19,47 @@ export function pharmacyPages(): Page[] {
 }
 
 const useFacilityId = () => useStore().current!.facilityId!;
+
+function PharmacyInbox() {
+  return <Inbox facilityId={useFacilityId()} />;
+}
+
+const PO_LABEL: Record<PharmacyOrderStatus, string> = {
+  sent: 'جديد', preparing: 'جاري التحضير', ready: 'جاهز للاستلام', delivering: 'خرج للتوصيل', done: 'تم التسليم', unavailable: 'غير متوفر',
+};
+
+/** Prescriptions patients sent from the app to be prepared or delivered. Payment is at the pharmacy. */
+function Incoming() {
+  const store = useStore();
+  const facilityId = useFacilityId();
+  const list = store.pharmacyOrdersOf(facilityId);
+  return (
+    <>
+      <h1>طلبات المرضى</h1>
+      <p className="mute small" style={{ margin: 0 }}>المريض بيبعت روشتته الإلكترونية أو صورة روشتة ورقية. الدفع عند الاستلام، والصرف الفعلي يتسجل من «صرف روشتة».</p>
+      {!list.length && <Empty>لا توجد طلبات.</Empty>}
+      {list.map((o) => {
+        const rx = o.rxId ? store.rx(o.rxId) : undefined;
+        const next: PharmacyOrderStatus | null = o.status === 'sent' ? 'preparing' : o.status === 'preparing' ? (o.delivery ? 'delivering' : 'ready') : o.status === 'ready' || o.status === 'delivering' ? 'done' : null;
+        return (
+          <div key={o.id} className="card stack" style={{ gap: 6 }}>
+            <div className="spread">
+              <span><b>{store.patient(o.patientId).name}</b> <span className="small mute">· {fmtDayTime(o.at)}</span></span>
+              <Chip tone={o.status === 'unavailable' ? 'bad' : o.status === 'done' ? 'good' : 'info'}>{PO_LABEL[o.status]}</Chip>
+            </div>
+            {rx ? <div>روشتة إلكترونية <span className="code">{rx.code}</span>: {rx.items.map((i) => i.name).join('، ')}</div>
+              : <div className="alert warn small">صورة روشتة ورقية: {o.photoNote}. راجع الأصل عند التسليم.</div>}
+            <div className="small">{o.delivery ? `توصيل: ${o.address}` : 'استلام من الصيدلية'}</div>
+            <div className="row">
+              {next && <button className="btn primary sm" onClick={() => store.setPharmacyOrder(o.id, next)}>{PO_LABEL[next]}</button>}
+              {o.status === 'sent' && <button className="btn sm danger" onClick={() => store.setPharmacyOrder(o.id, 'unavailable')}>غير متوفر</button>}
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
+}
 
 function Dispense() {
   const store = useStore();
