@@ -266,3 +266,68 @@ export async function makeScanPlaceholder(patientName: string, view: string, see
   g.fillText('صورة توضيحية وهمية – ليست صورة طبية حقيقية', W / 2, H - 22);
   return toBlob(c, 'image/jpeg');
 }
+
+export interface SearchUnderstanding {
+  specialty: string | null;
+  city: string | null;
+  sort: 'soonest' | 'rating' | 'fee';
+  from_symptom: boolean;
+}
+
+/** Word rules: used when Claude is not available in this view, and in tests. */
+export function understandByRules(sentence: string, specialties: string[], cities: string[]): SearchUnderstanding {
+  const t = sentence;
+  const words: Record<string, string[]> = {
+    باطنة: ['باطن', 'معد', 'قولون', 'سكر', 'ضغط', 'كبد'],
+    'أطفال وحديثي الولادة': ['أطفال', 'اطفال', 'طفل', 'ابني', 'بنتي', 'رضيع'],
+    'قلب وأوعية دموية': ['قلب', 'صدر', 'خفقان', 'نهجان'],
+    جلدية: ['جلد', 'حبوب', 'حكة', 'هرش', 'اكزيما', 'أكزيما'],
+  };
+  let specialty: string | null = null;
+  let fromSymptom = false;
+  for (const [sp, ws] of Object.entries(words)) {
+    const hit = ws.find((w) => t.includes(w));
+    if (hit && specialties.includes(sp)) {
+      specialty = sp;
+      fromSymptom = !sp.startsWith(hit.slice(0, 3));
+      break;
+    }
+  }
+  if (!specialty && /سخون|كحة|برد|حرارة/.test(t)) {
+    specialty = /ابني|بنتي|طفل/.test(t) && specialties.includes('أطفال وحديثي الولادة') ? 'أطفال وحديثي الولادة' : 'باطنة';
+    fromSymptom = true;
+  }
+  const city = cities.find((c) => t.includes(c)) ?? null;
+  const sort = /أقرب|اقرب|النهارده|بسرعة|حالا/.test(t) ? 'soonest' : /أرخص|ارخص|رخيص/.test(t) ? 'fee' : 'rating';
+  return { specialty, city, sort, from_symptom: fromSymptom };
+}
+
+/**
+ * Turns the patient's own words into search filters. Claude only picks from the
+ * listed specialties and cities; it does not diagnose, and the page says so.
+ */
+export async function understandSearch(sentence: string, specialties: string[], cities: string[], signal?: AbortSignal): Promise<SearchUnderstanding & { by: 'ai' | 'rules' }> {
+  const sample = await getSample();
+  if (!sample) return { ...understandByRules(sentence, specialties, cities), by: 'rules' };
+  const prompt = [
+    'A patient in Egypt typed this request (Egyptian Arabic) to find a doctor:',
+    JSON.stringify(sentence),
+    `Pick the specialty ONLY from this list, or null: ${JSON.stringify(specialties)}.`,
+    `Pick the city ONLY from this list, or null: ${JSON.stringify(cities)}.`,
+    'sort: "soonest" if they want the nearest/earliest appointment, "fee" if they want the cheapest, otherwise "rating".',
+    'from_symptom: true if they described a symptom instead of naming a specialty.',
+    'Do not diagnose or give medical advice. Reply with only JSON: {"specialty": string|null, "city": string|null, "sort": "soonest"|"fee"|"rating", "from_symptom": boolean}',
+  ].join('\n');
+  try {
+    const out = await sample.json<SearchUnderstanding>(prompt, { signal });
+    return {
+      specialty: specialties.includes(out?.specialty ?? '') ? out.specialty : null,
+      city: cities.includes(out?.city ?? '') ? out.city : null,
+      sort: (['soonest', 'fee', 'rating'] as const).includes(out?.sort) ? out.sort : 'rating',
+      from_symptom: !!out?.from_symptom,
+      by: 'ai',
+    };
+  } catch {
+    return { ...understandByRules(sentence, specialties, cities), by: 'rules' };
+  }
+}

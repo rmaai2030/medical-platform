@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { RuleError, Store, makeCode } from './store';
+import { understandByRules } from './ai';
 import type { RxItem } from './types';
 
 const item = (over: Partial<RxItem> = {}): RxItem => ({
@@ -190,5 +191,56 @@ describe('admin', () => {
     s.decideApplication('app-2', false, 'الترخيص منتهي');
     expect(s.state.applications.find((a) => a.id === 'app-2')!.status).toBe('rejected');
     expect(() => s.decideApplication('app-2', true)).toThrow(RuleError);
+  });
+});
+
+describe('competitor features', () => {
+  it('walk-in: finds a patient by phone or code, registers a new one with an SMS, opens an order', () => {
+    const s = new Store(false);
+    s.login('acc-lab1');
+    const p1 = s.findForDesk('01000000001')!;
+    expect(p1.id).toBe('pat-1');
+    expect(s.findForDesk(p1.code)!.id).toBe('pat-1');
+    expect(s.findForDesk('01000000088')).toBeUndefined();
+    expect(() => s.registerWalkIn({ phone: '01000000001', name: 'أحمد محمود', birth: '1980-01-01', gender: 'male' })).toThrow();
+    const p = s.registerWalkIn({ phone: '01000000088', name: 'كريمة حسن علي', birth: '1980-01-01', gender: 'female' });
+    expect(s.hasApp(p)).toBe(false);
+    expect(s.state.sms[0].text).toContain(p.code);
+    const o = s.walkInOrder(p.id, ['سكر صائم']);
+    expect(o.walkIn).toBe(true);
+    expect(o.status).toBe('scheduled');
+  });
+
+  it('ads need approval and refuse therapeutic claims', () => {
+    const s = new Store(false);
+    s.login('acc-lab1');
+    expect(() => s.submitAd('علاج نهائي للسكر', 'تعال')).toThrow();
+    const ad = s.submitAd('باقة الغدة', 'تحاليل الغدة', 'الدقهلية');
+    expect(s.adsFor('الدقهلية')).not.toContain(ad);
+    expect(() => s.reviewAd(ad.id, false)).toThrow();
+    s.reviewAd(ad.id, true);
+    expect(s.adsFor('الدقهلية')).toContain(ad);
+    expect(s.adsFor('أسوان')).not.toContain(ad);
+  });
+
+  it('a review only after a visit that happened, once', () => {
+    const s = new Store(false);
+    s.login('acc-pat1');
+    const a = s.state.appointments.find((x) => x.patientId === 'pat-1')!;
+    a.status = 'booked';
+    expect(() => s.addReview(a.id, 5, '')).toThrow();
+    a.status = 'done';
+    const before = s.ratingOf(a.doctorId).count;
+    s.addReview(a.id, 4, 'كويس');
+    expect(s.ratingOf(a.doctorId).count).toBe(before + 1);
+    expect(() => s.addReview(a.id, 5, '')).toThrow();
+  });
+
+  it('search rules understand specialty, symptom, city and sort', () => {
+    const sp = ['باطنة', 'أطفال وحديثي الولادة', 'قلب وأوعية دموية', 'جلدية'];
+    const r = understandByRules('عايز دكتور باطنة أقرب موعد في المنصورة', sp, ['المنصورة', 'طنطا']);
+    expect(r).toMatchObject({ specialty: 'باطنة', city: 'المنصورة', sort: 'soonest', from_symptom: false });
+    expect(understandByRules('ابني عنده سخونية', sp, [])).toMatchObject({ specialty: 'أطفال وحديثي الولادة', from_symptom: true });
+    expect(understandByRules('أرخص دكتور جلدية', sp, []).sort).toBe('fee');
   });
 });

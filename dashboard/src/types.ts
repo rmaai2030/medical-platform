@@ -198,6 +198,8 @@ export interface Order {
   createdAt: number;
   status: OrderStatus;
   scheduledAt?: number;
+  /** Set when the patient walked into the branch without a booking. */
+  walkIn?: boolean;
   rows?: ResultRow[];
   report?: string;
   images: string[]; // small JPEG data URLs (demo); files in object storage in production
@@ -262,6 +264,37 @@ export interface AuditEntry {
   patientId?: string;
 }
 
+export type AdStatus = 'pending' | 'approved' | 'rejected';
+
+/** A provider's offer. Labelled as an ad, approved first, targeted by governorate only. */
+export interface Ad {
+  id: string;
+  owner: string; // account id
+  ownerName: string;
+  title: string;
+  body: string;
+  governorate?: string;
+  status: AdStatus;
+  submittedAt: number;
+  reason?: string;
+}
+
+/** Only from a patient whose visit happened; one per appointment. */
+export interface Review {
+  id: string;
+  appointmentId: string;
+  doctorId: string;
+  stars: number;
+  text: string;
+  at: number;
+}
+
+export interface SmsLog {
+  phone: string;
+  text: string;
+  at: number;
+}
+
 export interface State {
   version: number;
   seq: number;
@@ -280,4 +313,7 @@ export interface State {
   subscriptions: Subscription[];
   complaints: Complaint[];
   audit: AuditEntry[];
+  ads: Ad[];
+  reviews: Review[];
+  sms: SmsLog[];
 }

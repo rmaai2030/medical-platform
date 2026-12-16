@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AdminAds } from './ads';
 import { DRUGS } from './seed';
 import type { SubStatus } from './types';
 import type { Page } from './App';
@@ -10,6 +11,7 @@ export function adminPages(): Page[] {
     { id: 'verify', label: 'مراجعة التراخيص', icon: 'shield', render: () => <Verify />, badge: (s) => s.state.applications.filter((a) => a.status === 'pending').length },
     { id: 'subs', label: 'الاشتراكات والباقات', icon: 'card', render: () => <Subscriptions /> },
     { id: 'drugs', label: 'قاعدة الأدوية', icon: 'rx', render: () => <Drugs /> },
+    { id: 'ads', label: 'الإعلانات', icon: 'msg', render: () => <AdminAds />, badge: (s) => s.state.ads.filter((a) => a.status === 'pending').length },
     { id: 'complaints', label: 'الشكاوى', icon: 'msg', render: () => <Complaints />, badge: (s) => s.state.complaints.filter((c) => c.status === 'open').length },
     { id: 'audit', label: 'سجل التدقيق', icon: 'log', render: () => <Audit /> },
   ];

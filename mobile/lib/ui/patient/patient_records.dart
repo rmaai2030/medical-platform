@@ -229,8 +229,7 @@ class _SendToPharmacySheetState extends State<_SendToPharmacySheet> {
               child: ListTile(
                 key: Key('pick-${o.f.id}'),
                 title: Text(o.f.name),
-                subtitle: Text('${o.f.city} · ${o.f.address}
-متوفر ${o.available} من ${o.total} حسب آخر تحديث للصيدلية'),
+                subtitle: Text('${o.f.city} · ${o.f.address}\nمتوفر ${o.available} من ${o.total} حسب آخر تحديث للصيدلية'),
                 isThreeLine: true,
                 trailing: StatusChip(o.available == o.total ? 'متوفر كله' : 'متوفر جزء', tone: o.available == o.total ? Tone.good : Tone.warn),
                 onTap: () {
