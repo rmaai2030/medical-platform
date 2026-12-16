@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../clinic/models.dart';
 import '../kit.dart';
+import 'more.dart';
 
 class FindDoctorScreen extends StatefulWidget {
   const FindDoctorScreen({super.key, this.initialQuery});
@@ -17,6 +18,7 @@ class _FindDoctorScreenState extends State<FindDoctorScreen> {
   String? _specialty;
   String? _city;
   String _sort = 'rating';
+  bool _favOnly = false;
 
   @override
   void initState() {
@@ -54,7 +56,8 @@ class _FindDoctorScreenState extends State<FindDoctorScreen> {
       type: _intent?.type ?? VisitType.clinic,
       gender: _intent?.gender,
     );
-    final doctors = store.searchByIntent(intent);
+    final favs = currentAccount(context).favoriteDoctors;
+    final doctors = store.searchByIntent(intent).where((d) => !_favOnly || favs.contains(d.id)).toList();
     final now = DateTime.now();
     return Scaffold(
       appBar: AppBar(title: const Text('حجز موعد')),
@@ -128,6 +131,13 @@ class _FindDoctorScreenState extends State<FindDoctorScreen> {
             spacing: 8,
             runSpacing: 8,
             children: [
+              FilterChip(
+                key: const Key('fav-only'),
+                avatar: const Icon(Icons.favorite, size: 16),
+                label: const Text('المفضلين'),
+                selected: _favOnly,
+                onSelected: (v) => setState(() => _favOnly = v),
+              ),
               ChoiceChip(label: const Text('الكل'), selected: _specialty == null, onSelected: (_) => setState(() => _specialty = null)),
               for (final x in store.specialties)
                 ChoiceChip(label: Text(x), selected: _specialty == x, onSelected: (_) => setState(() => _specialty = x)),
@@ -219,7 +229,12 @@ class _DoctorCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_left),
+              IconButton(
+                key: Key('fav-${d.id}'),
+                tooltip: 'المفضلة',
+                icon: Icon(currentAccount(context).favoriteDoctors.contains(d.id) ? Icons.favorite : Icons.favorite_border, color: const Color(0xFFC0392B)),
+                onPressed: () => store.toggleFavorite(currentAccount(context).phone, d.id),
+              ),
             ],
           ),
         ),
@@ -229,8 +244,11 @@ class _DoctorCard extends StatelessWidget {
 }
 
 class DoctorBookingScreen extends StatefulWidget {
-  const DoctorBookingScreen({super.key, required this.doctorId, this.preselect, this.type});
+  const DoctorBookingScreen({super.key, required this.doctorId, this.preselect, this.type, this.rescheduleId});
   final String doctorId;
+
+  /// When set, confirming moves this appointment to the new slot.
+  final String? rescheduleId;
   final DateTime? preselect;
   final VisitType? type;
 
@@ -264,9 +282,13 @@ class _DoctorBookingScreenState extends State<DoctorBookingScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     try {
-      store.book(patientId, d.id, at, type: _type, address: _address.text);
+      if (widget.rescheduleId != null) {
+        store.reschedule(widget.rescheduleId!, at);
+      } else {
+        store.book(patientId, d.id, at, type: _type, address: _address.text);
+      }
       navigator.popUntil((r) => r.isFirst);
-      messenger.showSnackBar(SnackBar(content: Text('تم حجز ${_type.label} ${fmtDayTime(at)} مع ${d.name}')));
+      messenger.showSnackBar(SnackBar(content: Text('${widget.rescheduleId != null ? 'اتغيّر موعدك إلى' : 'تم حجز ${_type.label}'} ${fmtDayTime(at)} مع ${d.name}')));
     } on StateError catch (e) {
       if (!e.message.contains('اتحجز')) {
         messenger.showSnackBar(SnackBar(content: Text(e.message), backgroundColor: Theme.of(context).colorScheme.error));
@@ -309,7 +331,7 @@ class _DoctorBookingScreenState extends State<DoctorBookingScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: Text(d.name)),
+      appBar: AppBar(title: Text(widget.rescheduleId != null ? 'تغيير الموعد' : d.name)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -440,6 +462,18 @@ class _DoctorBookingScreenState extends State<DoctorBookingScreen> {
               child: Text(_slot == null ? 'اختر موعداً' : 'تأكيد الحجز ${fmtDayTime(_slot!)}'),
             ),
           ),
+          if (!store.onWaitlist(activePatientId(context), d.id))
+            TextButton.icon(
+              key: const Key('waitlist'),
+              icon: const Icon(Icons.notifications_active_outlined),
+              label: const Text('المواعيد بعيدة؟ بلّغني لو فضي موعد أقرب'),
+              onPressed: () => runGuarded(context, () {
+                final soonest = store.nextFree(d.id, DateTime.now()) ?? DateTime.now().add(const Duration(days: 14));
+                store.joinWaitlist(activePatientId(context), d.id, _slot ?? soonest);
+              }, success: 'هنبلغك أول ما يفضى موعد أقرب'),
+            )
+          else
+            const Padding(padding: EdgeInsets.all(8), child: Text('إنت في قائمة الانتظار وهنبلغك لو فضي موعد أقرب.')),
           if (store.reviewsOf(d.id).isNotEmpty) ...[
             const SectionTitle('آراء المرضى'),
             for (final r in store.reviewsOf(d.id).take(5))
@@ -499,6 +533,30 @@ class MyAppointmentsScreen extends StatelessWidget {
                           },
                         ),
                         if (store.queueOf(a.id) != null) QueueBanner(appointmentId: a.id),
+                        if (a.status == ApptStatus.booked)
+                          OverflowBar(
+                            alignment: MainAxisAlignment.end,
+                            children: [
+                              TextButton.icon(
+                                key: Key('reschedule-${a.id}'),
+                                icon: const Icon(Icons.edit_calendar_outlined),
+                                label: const Text('تغيير الموعد'),
+                                onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                                  builder: (_) => DoctorBookingScreen(doctorId: a.doctorId, type: a.type, rescheduleId: a.id),
+                                )),
+                              ),
+                            ],
+                          ),
+                        if (a.status == ApptStatus.done && store.mayMessageDoctor(a.patientId, a.doctorId))
+                          Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: TextButton.icon(
+                              key: Key('ask-${a.id}'),
+                              icon: const Icon(Icons.chat_outlined),
+                              label: const Text('اسأل الدكتور'),
+                              onPressed: () => openChat(context, patientId: a.patientId, doctorId: a.doctorId),
+                            ),
+                          ),
                         if (a.status != ApptStatus.booked)
                           OverflowBar(
                             alignment: MainAxisAlignment.end,

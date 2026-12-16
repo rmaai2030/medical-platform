@@ -31,6 +31,14 @@ class _BookFacilityScreenState extends State<BookFacilityScreen> {
     super.dispose();
   }
 
+  /// A package's price when the tests are exactly a package, else the sum of test prices.
+  int _estimate(Facility f, List<String> tests) {
+    for (final p in f.packages) {
+      if (p.tests.length == tests.length && p.tests.every(tests.contains)) return p.price;
+    }
+    return tests.fold(0, (s, t) => s + (f.prices[t] ?? 0));
+  }
+
   List<DateTime> _days() {
     final n = DateTime.now();
     return List.generate(10, (i) => DateTime(n.year, n.month, n.day + i));
@@ -98,6 +106,31 @@ class _BookFacilityScreenState extends State<BookFacilityScreen> {
                 ),
               ),
             ),
+          if (f != null && order == null && f.packages.isNotEmpty) ...[
+            const SectionTitle('باقات المعمل'),
+            for (final p in f.packages)
+              Card(
+                child: ListTile(
+                  key: Key('package-${p.name}'),
+                  leading: const Icon(Icons.inventory_2_outlined),
+                  title: Text(p.name),
+                  subtitle: Text(p.tests.join('، ')),
+                  trailing: Text('${p.price} ج', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  onTap: () => setState(() => _tests
+                    ..clear()
+                    ..addAll(p.tests)),
+                ),
+              ),
+          ],
+          if (f != null && tests.isNotEmpty && tests.every(f.prices.containsKey))
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'التكلفة التقريبية: ${_estimate(f, tests)} جنيه، تُدفع في ${type == OrderType.lab ? 'المعمل' : 'المركز'}',
+                key: const Key('price-estimate'),
+                style: theme.textTheme.titleSmall,
+              ),
+            ),
           SectionTitle(type == OrderType.lab ? 'المعمل' : 'مركز الأشعة'),
           for (final x in facilities)
             Card(
@@ -107,7 +140,7 @@ class _BookFacilityScreenState extends State<BookFacilityScreen> {
               child: ListTile(
                 key: Key('facility-${x.id}'),
                 title: Text(x.name),
-                subtitle: Text('${x.city} · ${x.address}\nمن ${fmtTime(DateTime(2000, 1, 1, x.openHour))} إلى ${fmtTime(DateTime(2000, 1, 1, x.closeHour))}'
+                subtitle: Text('${x.city} · ${x.address}${_tests.isNotEmpty && _tests.every(x.prices.containsKey) ? ' · ${_estimate(x, _tests.toList())} ج' : ''}\nمن ${fmtTime(DateTime(2000, 1, 1, x.openHour))} إلى ${fmtTime(DateTime(2000, 1, 1, x.closeHour))}'
                     '${x.homeCollection ? ' · سحب من المنزل' : ''}'),
                 isThreeLine: true,
                 trailing: f?.id == x.id ? Icon(Icons.check_circle, color: theme.colorScheme.primary) : null,

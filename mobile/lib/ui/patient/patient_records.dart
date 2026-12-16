@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -497,7 +498,10 @@ class TimelineList extends StatelessWidget {
                         final x = store.externalRecords.firstWhere((r) => r.id == e.refId);
                         return AlertDialog(
                           title: Text(x.title),
-                          content: Text('${x.kind} · ${fmtDate(x.date)}\n\n${x.note.isEmpty ? 'بدون ملاحظات' : x.note}\n\nأضافه المريض بنفسه، وليس صادراً من جهة على المنصة.'),
+                          content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            if (x.image != null) Image.memory(Uint8List.fromList(x.image!), height: 240, fit: BoxFit.contain),
+                            Text('${x.kind} · ${fmtDate(x.date)}\n\n${x.note.isEmpty ? 'بدون ملاحظات' : x.note}\n\nأضافه المريض بنفسه، وليس صادراً من جهة على المنصة.'),
+                          ])),
                           actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
                         );
                       },

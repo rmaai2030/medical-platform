@@ -38,6 +38,7 @@ class _ServiceCenterHomeState extends State<ServiceCenterHome> {
         children: [
           Text(f.name, style: Theme.of(context).textTheme.headlineSmall),
           Text('${f.city} · ${f.address}'),
+          ..._homeVisits(context, f.id),
           const SizedBox(height: 12),
           SegmentedButton<bool>(
             segments: [
@@ -65,6 +66,30 @@ class _ServiceCenterHomeState extends State<ServiceCenterHome> {
       ),
     );
   }
+}
+
+/// Today's home sample collections, in time order, for the lab's driver.
+List<Widget> _homeVisits(BuildContext context, String facilityId) {
+  final store = ClinicScope.of(context);
+  final now = DateTime.now();
+  final list = store.ordersOfFacility(facilityId).where((o) =>
+      o.homeCollection && o.scheduledAt != null && o.scheduledAt!.year == now.year && o.scheduledAt!.month == now.month &&
+      o.scheduledAt!.day == now.day && o.status == OrderStatus.scheduled).toList()
+    ..sort((a, b) => a.scheduledAt!.compareTo(b.scheduledAt!));
+  if (list.isEmpty) return const [];
+  return [
+    SectionTitle('زيارات سحب من البيوت النهارده (${list.length})'),
+    for (final o in list)
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.directions_car_outlined),
+          title: Text('${fmtTime(o.scheduledAt!)} · ${store.patient(o.patientId).fullName}'),
+          subtitle: Text('${o.address}\n${o.tests.join('، ')}'),
+          isThreeLine: true,
+          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ProcessOrderScreen(orderId: o.id))),
+        ),
+      ),
+  ];
 }
 
 class ProcessOrderScreen extends StatefulWidget {

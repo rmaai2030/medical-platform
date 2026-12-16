@@ -191,4 +191,78 @@ void main() {
       expect(s.adsFor('أسوان'), isNot(contains(a)));
     });
   });
+
+  group('second round', () {
+    test('messages: only within 14 days of a visit; the reply notifies the patient', () {
+      expect(s.mayMessageDoctor('pat-2', 'doc-1'), isTrue);
+      expect(s.mayMessageDoctor('pat-2', 'doc-3'), isFalse);
+      final t = s.threadWith('pat-2', doctorId: 'doc-1');
+      expect(s.unansweredFor(doctorId: 'doc-1'), 1);
+      s.sendMessage(t.id, 'كمّلي العلاج واشربي سوائل كتير', fromPatient: false);
+      expect(s.unansweredFor(doctorId: 'doc-1'), 0);
+      expect(s.notificationsOf('pat-2').first.title, 'رسالة جديدة');
+      final other = s.threadWith('pat-2', doctorId: 'doc-3');
+      expect(() => s.sendMessage(other.id, 'سؤال', fromPatient: true), throwsStateError);
+    });
+
+    test('reschedule moves the booking; the old slot frees and the waitlist hears of it', () {
+      var day = DateTime.now().add(const Duration(days: 2));
+      if (day.weekday == DateTime.friday) day = day.add(const Duration(days: 1));
+      final slots = s.freeSlots('doc-1', DateTime(day.year, day.month, day.day));
+      final a = s.book('pat-1', 'doc-1', slots[0]);
+      s.joinWaitlist('pat-2', 'doc-1', slots.last.add(const Duration(days: 3)));
+      expect(() => s.joinWaitlist('pat-2', 'doc-1', slots.last), throwsStateError);
+      final b = s.reschedule(a.id, slots[1]);
+      expect(b.start, slots[1]);
+      expect(a.status, ApptStatus.cancelled);
+      expect(s.notificationsOf('pat-2').first.title, 'فضي موعد أقرب');
+    });
+
+    test('share code opens the record once, for a day', () {
+      final c = s.createShareCode('pat-1');
+      expect(s.doctorMayOpen('doc-4', 'pat-1'), isFalse);
+      s.openByShareCode('doc-4', c.code);
+      expect(s.doctorMayOpen('doc-4', 'pat-1'), isTrue);
+      expect(() => s.openByShareCode('doc-3', c.code), throwsStateError);
+      expect(s.accessOf('pat-1').first.what, contains('بكود'));
+    });
+
+    test('photo of a paper prescription reaches the pharmacy', () {
+      expect(() => s.sendPhotoToPharmacy('pat-1', 'ph-1', []), throwsStateError);
+      final o = s.sendPhotoToPharmacy('pat-1', 'ph-1', [1, 2, 3], note: 'علبتين');
+      expect(o.rxId, isNull);
+      s.setPharmacyOrder(o.id, PharmacyOrderStatus.ready);
+      expect(s.notificationsOf('pat-1').first.title, contains('جاهزة'));
+    });
+
+    test('call next notifies the patient whose turn it is', () {
+      s.callNext('doc-1');
+      final first = s.appointmentsOfDoctorOn('doc-1', DateTime.now()).first;
+      expect(s.notificationsOf(first.patientId).any((n) => n.title == 'دورك دلوقتي'), isTrue);
+    });
+
+    test('vaccines, tickets and the day-before reminder', () {
+      expect(() => s.addVaccination('pat-1', 'x', DateTime.now().add(const Duration(days: 3))), throwsStateError);
+      s.addVaccination('pat-1', 'الالتهاب الكبدي ب', DateTime(2020));
+      expect(s.vaccinationsOf('pat-1'), hasLength(2));
+      expect(() => s.openTicket('pat-1', 'التطبيق', 'قصير'), throwsStateError);
+      s.openTicket('pat-1', 'التطبيق', 'الإشعار ما وصلنيش امبارح');
+      var day = DateTime.now().add(const Duration(days: 1));
+      if (day.weekday != DateTime.friday) {
+        final slot = s.freeSlots('doc-2', DateTime(day.year, day.month, day.day));
+        if (slot.isNotEmpty) {
+          s.book('pat-1', 'doc-2', slot.first);
+          s.remindTomorrow();
+          s.remindTomorrow();
+          expect(s.notificationsOf('pat-1').where((n) => n.title.startsWith('تذكير')).length, 1);
+        }
+      }
+    });
+
+    test('lab packages and prices are listed', () {
+      final lab = s.facility('lab-1');
+      expect(lab.packages, isNotEmpty);
+      expect(lab.packages.first.tests.every(lab.prices.containsKey), isTrue);
+    });
+  });
 }

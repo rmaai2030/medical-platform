@@ -1,7 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../../clinic/models.dart';
 import '../kit.dart';
+import '../patient/more.dart';
 import '../rx_view.dart';
 
 class PharmacyHome extends StatefulWidget {
@@ -50,6 +53,18 @@ class _PharmacyHomeState extends State<PharmacyHome> {
           Text(f.name, style: Theme.of(context).textTheme.headlineSmall),
           Text('${f.city} · ${f.address}'),
           ..._incoming(context, f.id),
+          if (store.threadsOfFacility(f.id).isNotEmpty) ...[
+            const SectionTitle('رسائل المرضى'),
+            for (final t in store.threadsOfFacility(f.id))
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.chat_outlined),
+                  title: Text(store.patient(t.patientId).fullName),
+                  subtitle: Text(t.messages.last.text, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ChatScreen(threadId: t.id, asPatient: false))),
+                ),
+              ),
+          ],
           const SectionTitle('صرف روشتة'),
           TextField(
             key: const Key('rx-code-field'),
@@ -103,7 +118,7 @@ List<Widget> _incoming(BuildContext context, String pharmacyId) {
     SectionTitle('روشتات وصلت من المرضى (${list.length})'),
     for (final o in list)
       Builder(builder: (context) {
-        final rx = store.prescriptionById(o.rxId)!;
+        final rx = store.prescriptionById(o.rxId);
         final next = switch (o.status) {
           PharmacyOrderStatus.sent => PharmacyOrderStatus.preparing,
           PharmacyOrderStatus.preparing => o.delivery ? PharmacyOrderStatus.outForDelivery : PharmacyOrderStatus.ready,
@@ -116,14 +131,25 @@ List<Widget> _incoming(BuildContext context, String pharmacyId) {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(children: [
-                  Expanded(child: Text(store.patient(rx.patientId).fullName, style: const TextStyle(fontWeight: FontWeight.w700))),
+                  Expanded(child: Text(store.patient(o.patientId).fullName, style: const TextStyle(fontWeight: FontWeight.w700))),
                   StatusChip(o.status.label, tone: Tone.info),
                 ]),
-                Text('${rx.code} · ${rx.items.map((i) => i.name).join('، ')}'),
+                if (rx != null) Text('${rx.code} · ${rx.items.map((i) => i.name).join('، ')}'),
+                if (o.photo != null) ...[
+                  const Text('صورة روشتة ورقية: راجع الأصل عند التسليم'),
+                  const SizedBox(height: 4),
+                  ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(Uint8List.fromList(o.photo!), height: 160, fit: BoxFit.cover)),
+                ],
+                if (o.note.isNotEmpty) Text('ملاحظة: ${o.note}'),
                 Text(o.delivery ? 'توصيل: ${o.address}' : 'استلام من الصيدلية'),
                 OverflowBar(
                   alignment: MainAxisAlignment.end,
                   children: [
+                    TextButton.icon(
+                      icon: const Icon(Icons.chat_outlined),
+                      label: const Text('كلّم المريض'),
+                      onPressed: () => openChat(context, patientId: o.patientId, facilityId: pharmacyId, asPatient: false),
+                    ),
                     if (o.status == PharmacyOrderStatus.sent)
                       TextButton(onPressed: () => store.setPharmacyOrder(o.id, PharmacyOrderStatus.unavailable), child: const Text('غير متوفرة')),
                     FilledButton(
