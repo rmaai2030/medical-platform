@@ -10,7 +10,7 @@ s=re.sub(r'<!--.*?-->','',s,flags=re.S)
 s=s.replace('<html>','<html lang="ar" dir="rtl">')
 s=s.replace('<meta name="description" content="A new Flutter project.">','<meta name="description" content="منصة الرعاية الصحية المتكاملة: نسخة تجريبية ببيانات وهمية">\n  <meta name="viewport" content="width=device-width, initial-scale=1.0">\n  <meta name="theme-color" content="#0E7C86">')
 s=s.replace('content="medical_app"','content="الرعاية الصحية"')
-s=s.replace('<title>medical_app</title>','<title>منصة الرعاية الصحية (تجريبي)</title>\n  <meta name="claude:search" content="نسخة تجريبية من تطبيق موبايل طبي باللغة العربية تعمل في المتصفح. يسجل المستخدم الدخول برقم موبايل ورمز تحقق، وينشئ ملفاً طبياً، ويحصل على رقم طبي ثابت. واجهة بألوان طبية هادئة، وكل البيانات وهمية.">')
+s=s.replace('<title>medical_app</title>','<title>منصة الرعاية الصحية (تجريبي)</title>\n  <meta name="claude:search" content="نسخة تجريبية من منصة طبية عربية تعمل في المتصفح، بحسابات جاهزة للمريض والطبيب والصيدلية والمعمل ومركز الأشعة. المريض يحجز ويرى روشتاته ونتائجه، والطبيب يكتب الروشتة ويطلب الفحوص، والصيدلية تصرف، والمعمل يرسل النتائج. ألوان طبية هادئة، وكل البيانات وهمية.">')
 s=s.replace('<body>','''<body style="margin:0;background:#F6F9F9">
   <div id="loading" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:system-ui,sans-serif;color:#0E7C86;gap:14px">
     <div style="width:44px;height:44px;border:4px solid #cfe5e7;border-top-color:#0E7C86;border-radius:50%;animation:spin 1s linear infinite"></div>
