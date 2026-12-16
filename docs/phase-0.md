@@ -58,7 +58,9 @@
 | وضع تجريبي يعمل بدون خادم ببيانات وهمية | `mobile/lib/data/demo_api.dart` |
 | حالة الدخول وتحديد الشاشة المناسبة | `mobile/lib/state/session.dart` |
 
-البناء يتم على GitHub (لا يلزم تثبيت Flutter): تحليل الكود، 19 اختباراً، ثم بناء APK تجريبي يُنشر في [Releases › demo-latest](https://github.com/rmaai2030/medical-platform/releases/tag/demo-latest).
+البناء يتم على GitHub (لا يلزم تثبيت Flutter): تحليل الكود، 19 اختباراً، ثم بناء APK تجريبي يُنشر في [Releases › demo-latest](https://github.com/rmaai2030/medical-platform/releases/tag/demo-latest)، ونسخة ويب تُرفع على الفرع `web-demo`.
+
+النسخة التجريبية تفتح من رابط في المتصفح: [منصة الرعاية الصحية (تجريبي)](https://claude.ai/artifact/37yiJaq2ZWtJAaTgMf4Ygm). لتحديثها بعد تعديل: خذ الفرع `web-demo`، شغّل `mobile/tool/prepare_web_demo.py`، ثم أعد النشر.
 
 للتشغيل على جهاز مطور به Flutter:
 
