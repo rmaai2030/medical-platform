@@ -84,7 +84,7 @@ void main() {
     expect(session.status, SessionStatus.ready);
     final code = tester.widget<Text>(find.byKey(const Key('patient-code'))).data!;
     expect(code, matches(RegExp(r'^EG-[A-Z0-9]{4}-[A-Z0-9]{4}$')));
-    expect(find.text('أهلاً مريض'), findsOneWidget);
+    expect(find.text('أهلاً، مريض'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('menu')));
     await tester.pumpAndSettle();
