@@ -54,7 +54,8 @@ describe('visits and prescriptions', () => {
     });
     expect(s.rx(e.rxId!)!.status).toBe('fresh');
     expect(s.state.appointments.find((a) => a.id === 'apt-3')!.status).toBe('done');
-    expect(s.ordersOf('lab-1')[0].tests).toEqual(['سكر صائم']);
+    expect(s.order(e.orderIds[0])!.tests).toEqual(['سكر صائم']);
+    expect(s.order(e.orderIds[0])!.facilityId).toBe('lab-1');
   });
 });
 
