@@ -1,4 +1,5 @@
 import { ProviderAds } from './ads';
+import { Inbox } from './messages';
 import { useMemo, useState } from 'react';
 import { DURATIONS, FREQUENCIES, LAB_TESTS, RADIOLOGY_TESTS } from './seed';
 import type { Drug, Order, Patient, Prescription, RxItem } from './types';
@@ -13,6 +14,7 @@ export function doctorPages(): Page[] {
   return [
     { id: 'today', label: 'مواعيد اليوم', icon: 'calendar', render: () => <Today /> },
     { id: 'patients', label: 'المرضى', icon: 'users', render: () => <Patients /> },
+    { id: 'messages', label: 'الرسائل', icon: 'msg', render: () => <DoctorInbox />, badge: (s) => s.unanswered({ doctorId: s.current?.doctorId }) },
     { id: 'schedule', label: 'مواعيد العيادة', icon: 'clock', render: () => <Schedule /> },
     { id: 'rx', label: 'الروشتات', icon: 'rx', render: () => <Prescriptions /> },
     { id: 'orders', label: 'التحاليل والأشعة', icon: 'flask', render: () => <MyOrders /> },
@@ -27,12 +29,57 @@ function useDoctorId() {
 
 // ------------------------------------------------------------------ today
 
+function DoctorInbox() {
+  return <Inbox doctorId={useDoctorId()} />;
+}
+
+/** A patient at the clinic without a booking: found by phone or Patient ID, or registered. */
+function ClinicWalkIn({ onClose, onOpen }: { onClose: () => void; onOpen: (patientId: string, apptId: string) => void }) {
+  const store = useStore();
+  const doctorId = useDoctorId();
+  const [q, setQ] = useState('');
+  const [searched, setSearched] = useState(false);
+  const [pid, setPid] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [birth, setBirth] = useState('');
+  const [gender, setGender] = useState<'male' | 'female'>('male');
+  const p = pid ? store.patient(pid) : undefined;
+  return (
+    <Modal title="مريض في العيادة بدون حجز" onClose={onClose}>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); setPid(store.findForDesk(q)?.id ?? null); setSearched(true); }}>
+        <input dir="ltr" style={{ flex: 1 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="رقم الموبايل أو الرقم الطبي" aria-label="رقم الموبايل أو الرقم الطبي" />
+        <button className="btn">بحث</button>
+      </form>
+      {p && <div className="alert good"><b>{p.name}</b> · {store.age(p)} سنة · {store.hasApp(p) ? 'على التطبيق' : 'له ملف ولسه ما دخلش التطبيق'}</div>}
+      {searched && !p && (
+        <div className="card flat stack">
+          <b>مش مسجل. افتح له ملف:</b>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="الاسم بالكامل" aria-label="الاسم" />
+          <div className="row">
+            <label className="small">تاريخ الميلاد <input type="date" value={birth} onChange={(e) => setBirth(e.target.value)} /></label>
+            <select value={gender} onChange={(e) => setGender(e.target.value as 'male' | 'female')} aria-label="النوع" style={{ width: 'auto' }}>
+              <option value="male">ذكر</option><option value="female">أنثى</option>
+            </select>
+          </div>
+          <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={() => guarded(() => setPid(store.registerWalkIn({ phone: q, name, birth, gender }).id), 'اتفتح الملف واتبعتت رسالة للمريض')}>افتح الملف</button>
+        </div>
+      )}
+      {p && (
+        <button className="btn primary" onClick={() => { const a = store.clinicWalkIn(doctorId, p.id); onOpen(p.id, a.id); }}>ضيفه للانتظار وابدأ الكشف</button>
+      )}
+    </Modal>
+  );
+}
+
 function Today() {
   const store = useStore();
   const doctorId = useDoctorId();
   const d = store.doctor(doctorId);
   const [visit, setVisit] = useState<{ patientId: string; apptId?: string } | null>(null);
+  const [walkIn, setWalkIn] = useState(false);
   const today = store.appointmentsOn(doctorId, Date.now());
+  const alerts = store.alertsFor(doctorId);
+  const next = store.nextInQueue(doctorId);
   const upcoming = store.upcoming(doctorId);
 
   if (visit) return <Visit {...visit} onDone={() => setVisit(null)} />;
@@ -47,6 +94,24 @@ function Today() {
           <p className="mute" style={{ margin: 0 }}>{d.specialty} · {d.clinic}، {d.city} · من {fmtTime(new Date().setHours(d.startHour, 0))} إلى {fmtTime(new Date().setHours(d.endHour, 0))}</p>
         </div>
       </div>
+      {alerts.map((a) => (
+        <div key={a.id} className="alert bad spread">
+          <span>⚠ نتيجة حرجة من المعمل: <b>{store.patient(a.patientId).name}</b> · {a.text}</span>
+          <span className="row">
+            <button className="btn sm" onClick={() => { store.seeAlert(a.id); setVisit({ patientId: a.patientId }); }}>افتح الملف</button>
+            <button className="btn sm" onClick={() => store.seeAlert(a.id)}>تم الاطلاع</button>
+          </span>
+        </div>
+      ))}
+      <div className="row">
+        <button className="btn primary" disabled={!next} onClick={() => {
+          if (!next) return;
+          toast(`وصل إشعار لـ ${store.patient(next.patientId).name} إن دوره جه`);
+          setVisit({ patientId: next.patientId, apptId: next.id });
+        }}>📣 نادي اللي بعده{next ? `: ${store.patient(next.patientId).name}` : ''}</button>
+        <button className="btn" onClick={() => setWalkIn(true)}>+ مريض بدون حجز</button>
+      </div>
+      {walkIn && <ClinicWalkIn onClose={() => setWalkIn(false)} onOpen={(patientId, apptId) => { setWalkIn(false); setVisit({ patientId, apptId }); }} />}
       <div className="kpis">
         <Kpi value={today.length} label="مواعيد اليوم" />
         <Kpi value={waiting} label="في الانتظار بالعيادة" />
@@ -108,6 +173,9 @@ function Visit({ patientId, apptId, onDone }: { patientId: string; apptId?: stri
   const [labs, setLabs] = useState<string[]>([]);
   const [rads, setRads] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
+  const [vitals, setVitals] = useState({ bp: '', pulse: '', temp: '', weight: '' });
+  const [followUp, setFollowUp] = useState(0);
+  const [tplName, setTplName] = useState('');
   const [warning, setWarning] = useState<{ item: RxItem; allergy: string } | null>(null);
   const [opened] = useState(() => guarded(() => store.openFile(doctorId, patientId)));
   const labsList = store.state.facilities.filter((f) => f.type === 'lab');
@@ -129,8 +197,12 @@ function Visit({ patientId, apptId, onDone }: { patientId: string; apptId?: stri
   const save = () => {
     let rxCode = '';
     const ok = guarded(() => {
-      const e = store.finishVisit({ doctorId, patientId, appointmentId: apptId, complaint, diagnosis, notes, items, rxNotes, labTests: labs, labId, radTests: rads, radId });
+      const e = store.finishVisit({
+        doctorId, patientId, appointmentId: apptId, complaint, diagnosis, notes, items, rxNotes, labTests: labs, labId, radTests: rads, radId,
+        vitals: Object.values(vitals).some(Boolean) ? vitals : undefined, followUpAfterDays: followUp || undefined,
+      });
       rxCode = e.rxId ? store.rx(e.rxId)!.code : '';
+      if (e.followUp) rxCode += ` · متابعة ${fmtDayTime(e.followUp)}`;
     });
     if (ok) {
       toast(rxCode ? `تم حفظ الكشف، والروشتة ${rxCode} وصلت للمريض` : 'تم حفظ الكشف');
@@ -158,12 +230,30 @@ function Visit({ patientId, apptId, onDone }: { patientId: string; apptId?: stri
             <label className="f">الشكوى<input value={complaint} onChange={(e) => setComplaint(e.target.value)} /></label>
             <label className="f">التشخيص<input value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} data-testid="diagnosis" /></label>
             <label className="f">ملاحظات المتابعة<textarea value={notes} onChange={(e) => setNotes(e.target.value)} style={{ minHeight: 70 }} /></label>
+            <div className="grid g2" style={{ gap: 8 }}>
+              <label className="f">الضغط<input dir="ltr" placeholder="120/80" value={vitals.bp} onChange={(e) => setVitals({ ...vitals, bp: e.target.value })} /></label>
+              <label className="f">النبض<input dir="ltr" placeholder="78" value={vitals.pulse} onChange={(e) => setVitals({ ...vitals, pulse: e.target.value })} /></label>
+              <label className="f">الحرارة<input dir="ltr" placeholder="37.2" value={vitals.temp} onChange={(e) => setVitals({ ...vitals, temp: e.target.value })} /></label>
+              <label className="f">الوزن (كجم)<input dir="ltr" placeholder="82" value={vitals.weight} onChange={(e) => setVitals({ ...vitals, weight: e.target.value })} /></label>
+            </div>
           </div>
           <div className="card stack">
             <div className="spread">
               <h3>الروشتة</h3>
               <button className="btn primary sm" onClick={() => setAdding(true)}>+ إضافة دواء</button>
             </div>
+            {store.templatesOf(doctorId).length > 0 && (
+              <div className="row">
+                <span className="small mute">قوالب جاهزة:</span>
+                {store.templatesOf(doctorId).map((t) => (
+                  <button key={t.id} className="btn sm" onClick={() => {
+                    const clashes = t.items.filter((i) => store.allergyClash(p, i));
+                    setItems((x) => [...x, ...t.items.filter((i) => !store.allergyClash(p, i)).map((i) => ({ ...i }))]);
+                    if (clashes.length) toast(`ما اتضافش ${clashes.map((i) => i.name).join('، ')} بسبب حساسية المريض`, true);
+                  }}>{t.name}</button>
+                ))}
+              </div>
+            )}
             {items.length === 0 && <p className="mute" style={{ margin: 0 }}>لم تضف أدوية بعد.</p>}
             {items.map((it, i) => (
               <div key={i} className="spread" style={{ borderBottom: '1px solid var(--line)', paddingBottom: 8 }}>
@@ -175,6 +265,12 @@ function Visit({ patientId, apptId, onDone }: { patientId: string; apptId?: stri
               </div>
             ))}
             {items.length > 0 && <label className="f">ملاحظات للصيدلي أو المريض<input value={rxNotes} onChange={(e) => setRxNotes(e.target.value)} /></label>}
+            {items.length > 0 && (
+              <div className="row">
+                <input placeholder="احفظها كقالب: اسم القالب" value={tplName} onChange={(e) => setTplName(e.target.value)} aria-label="اسم القالب" style={{ flex: 1, minWidth: 180 }} />
+                <button className="btn sm" onClick={() => { if (guarded(() => store.saveTemplate(doctorId, tplName, items), 'اتحفظ القالب')) setTplName(''); }}>حفظ كقالب</button>
+              </div>
+            )}
           </div>
           <div className="card stack">
             <h3>طلب تحاليل</h3>
@@ -184,6 +280,11 @@ function Visit({ patientId, apptId, onDone }: { patientId: string; apptId?: stri
             <div className="row">{RADIOLOGY_TESTS.map((t) => <label key={t} className="check"><input type="checkbox" checked={rads.includes(t)} onChange={() => toggle(rads, setRads, t)} />{t}</label>)}</div>
             {rads.length > 0 && <label className="f">مركز الأشعة<select value={radId} onChange={(e) => setRadId(e.target.value)}>{radsList.map((f) => <option key={f.id} value={f.id}>{f.name} – {f.city}</option>)}</select></label>}
           </div>
+          <label className="f">ميعاد المتابعة
+            <select value={followUp} onChange={(e) => setFollowUp(Number(e.target.value))}>
+              <option value={0}>بدون</option><option value={7}>بعد أسبوع</option><option value={14}>بعد أسبوعين</option><option value={30}>بعد شهر</option><option value={90}>بعد 3 شهور</option>
+            </select>
+          </label>
           <button className="btn primary" style={{ minHeight: 54 }} onClick={save}>حفظ الكشف وإرسال الروشتة والطلبات</button>
         </div>
         <div className="stack">
@@ -250,7 +351,16 @@ export function ResultView({ o }: { o: Order }) {
               {o.rows.map((r, i) => (
                 <tr key={i}>
                   <td className="ltr">{r.test}</td>
-                  <td><b className="ltr">{r.value} {r.unit}</b> {r.flag === 'high' && <Chip tone="bad">مرتفع</Chip>}{r.flag === 'low' && <Chip tone="warn">منخفض</Chip>}</td>
+                  <td>
+                    <b className="ltr">{r.value} {r.unit}</b> {r.flag === 'high' && <Chip tone="bad">مرتفع</Chip>}{r.flag === 'low' && <Chip tone="warn">منخفض</Chip>}
+                    {(() => {
+                      const prev = store.history(o.patientId, r.test, o.id).filter((h) => h.at < (o.resultAt ?? Infinity))[0];
+                      if (!prev) return null;
+                      const a = parseFloat(r.value), b = parseFloat(prev.value);
+                      const arrow = isNaN(a) || isNaN(b) || a === b ? '' : a > b ? ' ↑' : ' ↓';
+                      return <div className="small mute">السابق: <span className="ltr">{prev.value} {prev.unit}</span> ({fmtDate(prev.at)}){arrow}</div>;
+                    })()}
+                  </td>
                   <td className="ltr mute">{r.range}</td>
                 </tr>
               ))}
@@ -312,6 +422,12 @@ function RecordDetail({ kind, refId }: { kind: 'visit' | 'rx' | 'lab' | 'radiolo
         <Info label="الشكوى">{e.complaint || '—'}</Info>
         <Info label="التشخيص"><b>{e.diagnosis}</b></Info>
         {e.notes && <Info label="ملاحظات">{e.notes}</Info>}
+        {e.vitals && (
+          <Info label="العلامات الحيوية">
+            <span className="ltr">{[e.vitals.bp && `BP ${e.vitals.bp}`, e.vitals.pulse && `Pulse ${e.vitals.pulse}`, e.vitals.temp && `T ${e.vitals.temp}°`, e.vitals.weight && `${e.vitals.weight} kg`].filter(Boolean).join(' · ')}</span>
+          </Info>
+        )}
+        {e.followUp && <Info label="المتابعة">{fmtDayTime(e.followUp)}</Info>}
       </div>
       {rx && <><h3>الروشتة</h3><RxDetail rx={rx} /></>}
       {e.orderIds.map((id) => {
@@ -561,6 +677,7 @@ function Patients() {
   const doctorId = useDoctorId();
   const [code, setCode] = useState('');
   const [found, setFound] = useState<Patient | null>(null);
+  const [shareCode, setShareCode] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const mine = store.state.patients.filter((p) => store.doctorMayOpen(doctorId, p.id));
 
@@ -581,7 +698,14 @@ function Patients() {
           <input dir="ltr" placeholder="EG-XXXX-XXXX" value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()} style={{ maxWidth: 280 }} />
           <button className="btn primary" onClick={search}>بحث</button>
         </div>
-        <p className="small mute" style={{ margin: 0 }}>للتجربة: الرقم الطبي لـ {store.patient('pat-5').name} هو <span className="code">{store.patient('pat-5').code}</span></p>
+        <div className="row">
+          <input dir="ltr" placeholder="كود من تطبيق المريض (6 أرقام)" value={shareCode} onChange={(e) => setShareCode(e.target.value)} style={{ maxWidth: 280 }} aria-label="كود المريض" />
+          <button className="btn" onClick={() => {
+            let id = '';
+            if (guarded(() => { id = store.openByShareCode(doctorId, shareCode).id; }, 'اتفتح الملف ليوم واحد بموافقة المريض')) { setShareCode(''); setOpen(id); }
+          }}>فتح بالكود</button>
+        </div>
+        <p className="small mute" style={{ margin: 0 }}>للتجربة: كود من تطبيق المريض <span className="code">482913</span>. الرقم الطبي لـ {store.patient('pat-5').name} هو <span className="code">{store.patient('pat-5').code}</span></p>
         {found && (
           <div className="card spread">
             <div><b>{found.name}</b> <span className="mute">· {store.age(found)} سنة</span></div>
