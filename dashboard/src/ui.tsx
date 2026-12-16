@@ -199,3 +199,20 @@ export async function toThumbnail(file: Blob, max = 1100): Promise<string> {
   c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.72);
 }
+
+/** One to five stars; clickable when [onPick] is given. */
+export function Stars({ value, onPick }: { value: number; onPick?: (n: number) => void }) {
+  return (
+    <span aria-label={`${value.toFixed(1)} من 5`} style={{ color: '#C98A00', letterSpacing: 1, whiteSpace: 'nowrap' }}>
+      {[1, 2, 3, 4, 5].map((i) =>
+        onPick ? (
+          <button key={i} type="button" onClick={() => onPick(i)} aria-label={`${i} نجوم`} style={{ background: 'none', border: 0, color: 'inherit', font: 'inherit', cursor: 'pointer', padding: 2 }}>
+            {value >= i ? '★' : '☆'}
+          </button>
+        ) : (
+          <span key={i}>{value >= i - 0.25 ? '★' : '☆'}</span>
+        ),
+      )}
+    </span>
+  );
+}

@@ -68,7 +68,13 @@ class DemoApi implements PlatformApi {
 
   void _signIn(String phone) {
     if (store.accountByPhone(phone) == null) {
-      store.accounts.add(Account(phone: phone, role: Role.patient, displayName: formatLocalPhone(phone)));
+      final acc = Account(phone: phone, role: Role.patient, displayName: formatLocalPhone(phone));
+      store.accounts.add(acc);
+      store.claimRecordFor(acc);
+      if (acc.patientId != null) {
+        // The lab opened this record before they joined; it is theirs now.
+        store.logAccess(acc.patientId!, 'صاحب الملف', 'أول دخول للتطبيق');
+      }
     }
     _loggedInPhone = phone;
   }

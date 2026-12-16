@@ -1,13 +1,23 @@
 import { DRUGS, seedState } from './seed';
 import type {
   Account, Appointment, ApptStatus, DispenseAction, Doctor, Drug, Encounter, Order, OrderType, Patient, Prescription,
-  ResultRow, RxItem, State, SubStatus,
+  Ad, ResultRow, RxItem, State, SubStatus,
 } from './types';
 import { orderFlow, RX_STATUS } from './types';
 
 const DAY = 86_400_000;
+
+const BANNED_AD = /علاج نهائي|شفاء تام|مضمون|الأفضل في|أفضل دكتور|بدون روشتة|مضاد حيوي/;
+
+export function toIntl(raw: string): string | null {
+  let d = raw.replace(/[^0-9]/g, '');
+  if (d.startsWith('0020')) d = d.slice(4);
+  if (d.startsWith('20') && d.length === 12) d = d.slice(2);
+  if (d.length === 10 && d.startsWith('1')) d = `0${d}`;
+  return /^01[0125][0-9]{8}$/.test(d) ? `+2${d}` : null;
+}
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
-const STORAGE_KEY = 'medical-dashboard-demo-v3';
+const STORAGE_KEY = 'medical-dashboard-demo-v4';
 
 /** A rule refused the action. The message is Arabic and safe to show. */
 export class RuleError extends Error {}
@@ -55,7 +65,7 @@ export class Store {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return null;
       const s = JSON.parse(raw) as State;
-      return s.version === 3 ? s : null;
+      return s.version === 4 ? s : null;
     } catch {
       return null;
     }
@@ -532,6 +542,104 @@ export class Store {
       out.push({ at: o.resultAt ?? o.createdAt, kind: o.type, title: o.tests.join('، '), detail: this.facility(o.facilityId).name, ref: o.id });
     }
     return out.sort((a, b) => b.at - a.at);
+  }
+
+  // ------------------------------------------------- walk-in patients
+
+  /** At the lab's desk: find a patient by phone number or Patient ID. */
+  findForDesk(q: string): Patient | undefined {
+    const code = q.toUpperCase().replace(/[\s-]/g, '');
+    const byCode = this.state.patients.find((p) => p.code.replace(/-/g, '') === code || p.code.replace(/-/g, '') === `EG${code}`);
+    if (byCode) return byCode;
+    const phone = toIntl(q);
+    return phone ? this.state.patients.find((p) => p.phone === phone) : undefined;
+  }
+
+  hasApp(p: Patient) {
+    return this.state.accounts.some((a) => a.patientId === p.id);
+  }
+
+  /**
+   * Someone not on the platform walks in. The lab opens a record with the minimum
+   * (name, phone, birth date, sex); an SMS gives them their Patient ID, and when they
+   * first log in with that number the record and its results are theirs.
+   */
+  registerWalkIn(v: { phone: string; name: string; birth: string; gender: 'male' | 'female' }): Patient {
+    const phone = toIntl(v.phone);
+    if (!phone) throw new RuleError('رقم الموبايل غير صحيح');
+    if (v.name.trim().split(/\s+/).length < 2) throw new RuleError('اكتب الاسم ثنائياً على الأقل');
+    if (!v.birth) throw new RuleError('اختر تاريخ الميلاد');
+    if (this.state.patients.some((p) => p.phone === phone)) throw new RuleError('الرقم مسجل بالفعل، ابحث عنه');
+    const f = this.current?.facilityId ? this.facility(this.current.facilityId) : undefined;
+    const p: Patient = {
+      id: this.id('pat'), code: makeCode('EG'), name: v.name.trim(), birth: v.birth, gender: v.gender, phone,
+      governorate: f?.governorate ?? '', allergies: [], chronic: [], surgeries: [], meds: [],
+    };
+    this.state.patients.push(p);
+    this.state.sms.unshift({ phone, at: Date.now(), text: `${f?.name ?? 'المنصة'} فتح لك ملفاً طبياً برقم ${p.code}. حمّل التطبيق وادخل برقم موبايلك لتشوف نتيجتك.` });
+    this.log('فتح ملف لمريض حضر للفرع', p.id);
+    this.changed();
+    return p;
+  }
+
+  walkInOrder(patientId: string, tests: string[]): Order {
+    const f = this.facility(this.current!.facilityId!);
+    if (!tests.length) throw new RuleError('اختر تحليلاً أو فحصاً واحداً على الأقل');
+    const o: Order = {
+      id: this.id('ord'), code: makeCode(f.type === 'lab' ? 'LB' : 'RD'), type: f.type === 'lab' ? 'lab' : 'radiology',
+      patientId, facilityId: f.id, tests, createdAt: Date.now(), status: 'scheduled', scheduledAt: Date.now(), images: [], walkIn: true,
+    };
+    this.state.orders.push(o);
+    this.log(`طلب لمريض في الفرع ${o.code}`, patientId);
+    this.changed();
+    return o;
+  }
+
+  // ------------------------------------------------------------ reviews
+
+  ratingOf(doctorId: string) {
+    const rs = this.state.reviews.filter((r) => r.doctorId === doctorId);
+    return { avg: rs.length ? rs.reduce((a, r) => a + r.stars, 0) / rs.length : 0, count: rs.length };
+  }
+
+  reviewsOf(doctorId: string) {
+    return this.state.reviews.filter((r) => r.doctorId === doctorId).sort((a, b) => b.at - a.at);
+  }
+
+  addReview(appointmentId: string, stars: number, text: string) {
+    const a = this.state.appointments.find((x) => x.id === appointmentId);
+    if (!a || a.patientId !== this.current?.patientId) throw new RuleError('لا يمكنك تقييم زيارة ليست لك');
+    if (a.status !== 'done') throw new RuleError('التقييم متاح بعد إتمام الزيارة فقط');
+    if (this.state.reviews.some((r) => r.appointmentId === appointmentId)) throw new RuleError('قيّمت هذه الزيارة من قبل');
+    if (stars < 1 || stars > 5) throw new RuleError('اختر من 1 إلى 5 نجوم');
+    this.state.reviews.push({ id: this.id('rv'), appointmentId, doctorId: a.doctorId, stars, text: text.trim(), at: Date.now() });
+    this.changed();
+  }
+
+  // ---------------------------------------------------------------- ads
+
+  submitAd(title: string, body: string, governorate?: string): Ad {
+    if (!this.current) throw new RuleError('سجّل الدخول أولاً');
+    if (!title.trim() || !body.trim()) throw new RuleError('اكتب عنوان الإعلان ونصه');
+    if (BANNED_AD.test(`${title} ${body}`)) throw new RuleError('الإعلان فيه ادعاء علاجي أو دواء بروشتة، وده غير مسموح');
+    const ad: Ad = { id: this.id('ad'), owner: this.current.id, ownerName: this.current.name, title: title.trim(), body: body.trim(), governorate, status: 'pending', submittedAt: Date.now() };
+    this.state.ads.unshift(ad);
+    this.log(`إعلان جديد للمراجعة: ${ad.title}`);
+    this.changed();
+    return ad;
+  }
+
+  reviewAd(id: string, approve: boolean, reason?: string) {
+    const ad = this.state.ads.find((a) => a.id === id)!;
+    if (!approve && !reason?.trim()) throw new RuleError('اكتب سبب الرفض ليصل للمعلن');
+    ad.status = approve ? 'approved' : 'rejected';
+    ad.reason = approve ? undefined : reason?.trim();
+    this.log(`${approve ? 'قبول' : 'رفض'} إعلان: ${ad.title}`);
+    this.changed();
+  }
+
+  adsFor(governorate?: string) {
+    return this.state.ads.filter((a) => a.status === 'approved' && (!a.governorate || a.governorate === governorate));
   }
 
   // -------------------------------------------------------------- admin

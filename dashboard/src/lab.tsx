@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { aiErrorText, extractLabValues, getSample, makeSampleReport, namesMatch } from './ai';
+import { ProviderAds } from './ads';
 import { ResultView } from './doctor';
 import { LAB_PRICES, LAB_TESTS, RADIOLOGY_TESTS } from './seed';
 import type { Order, OrderStatus, ResultRow } from './types';
 import { ORDER_STATUS, orderFlow } from './types';
 import type { Page } from './App';
-import { Bars, Chip, Empty, Info, Kpi, OrderChip, fmtDay, fmtDayTime, guarded, money, toThumbnail, useStore } from './ui';
+import { Bars, Chip, Empty, Info, Kpi, Modal, OrderChip, fmtDay, fmtDayTime, guarded, money, toThumbnail, useStore } from './ui';
 
 export function centerPages(type: 'lab' | 'radiology'): Page[] {
   return [
     { id: 'orders', label: 'الطلبات', icon: 'list', render: () => <Orders type={type} /> },
     { id: 'catalog', label: type === 'lab' ? 'التحاليل والأسعار' : 'أنواع الأشعة', icon: 'box', render: () => <Catalog type={type} /> },
     { id: 'reports', label: 'التقارير', icon: 'chart', render: () => <Reports /> },
+    { id: 'ads', label: 'الإعلانات', icon: 'msg', render: () => <ProviderAds /> },
   ];
 }
 
@@ -29,13 +31,18 @@ function Orders({ type }: { type: 'lab' | 'radiology' }) {
   const facilityId = useFacilityId();
   const [group, setGroup] = useState('new');
   const [open, setOpen] = useState<string | null>(null);
+  const [walkIn, setWalkIn] = useState(false);
   const all = store.ordersOf(facilityId);
   if (open) return <Process orderId={open} onBack={() => setOpen(null)} />;
   const g = GROUPS.find((x) => x.id === group)!;
   const list = all.filter((o) => g.has(o.status));
   return (
     <>
-      <h1>{type === 'lab' ? 'طلبات التحاليل' : 'طلبات الأشعة'}</h1>
+      <div className="spread">
+        <h1>{type === 'lab' ? 'طلبات التحاليل' : 'طلبات الأشعة'}</h1>
+        <button className="btn primary" onClick={() => setWalkIn(true)}>+ مريض في الفرع</button>
+      </div>
+      {walkIn && <WalkIn type={type} onClose={() => setWalkIn(false)} onOpen={(id) => { setWalkIn(false); setGroup('work'); setOpen(id); }} />}
       <div className="kpis">
         {GROUPS.map((x) => (
           <button key={x.id} className="kpi" style={{ cursor: 'pointer', textAlign: 'start', outline: group === x.id ? '2px solid var(--brand)' : undefined }} onClick={() => setGroup(x.id)}>
@@ -54,7 +61,7 @@ function Orders({ type }: { type: 'lab' | 'radiology' }) {
                   <td className="code">{o.code}</td>
                   <td><b>{store.patient(o.patientId).name}</b></td>
                   <td>{o.tests.join('، ')}</td>
-                  <td>{o.doctorId ? store.doctor(o.doctorId).name : 'حجز مباشر من المريض'}</td>
+                  <td>{o.doctorId ? store.doctor(o.doctorId).name : o.walkIn ? 'حضر للفرع' : 'حجز مباشر من المريض'}</td>
                   <td>{fmtDay(o.createdAt)}</td>
                   <td><OrderChip s={o.status} /></td>
                 </tr>
@@ -337,5 +344,66 @@ function Reports() {
       </div>
       <div className="card stack"><h3>الأكثر طلباً</h3><Bars rows={top} /></div>
     </>
+  );
+}
+
+/**
+ * Someone at the desk without a booking. Ask: are you on the app? Look them up by
+ * phone or Patient ID; if not found, open a record and an SMS invites them.
+ */
+function WalkIn({ type, onClose, onOpen }: { type: 'lab' | 'radiology'; onClose: () => void; onOpen: (orderId: string) => void }) {
+  const store = useStore();
+  const [q, setQ] = useState('');
+  const [searched, setSearched] = useState(false);
+  const [pid, setPid] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [birth, setBirth] = useState('');
+  const [gender, setGender] = useState<'male' | 'female'>('male');
+  const [tests, setTests] = useState<string[]>([]);
+  const p = pid ? store.patient(pid) : undefined;
+  const options = type === 'lab' ? LAB_TESTS : RADIOLOGY_TESTS;
+  const search = () => { setPid(store.findForDesk(q)?.id ?? null); setSearched(true); };
+  return (
+    <Modal title="مريض في الفرع" onClose={onClose}>
+      <p className="small mute" style={{ margin: 0 }}>اسأل المريض: مسجل على التطبيق؟ دوّر برقم موبايله أو رقمه الطبي.</p>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); search(); }}>
+        <input dir="ltr" style={{ flex: 1 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="01000000001 أو EG-XXXX-XXXX" aria-label="رقم الموبايل أو الرقم الطبي" />
+        <button className="btn">بحث</button>
+      </form>
+      {p && (
+        <div className={`alert ${store.hasApp(p) ? 'good' : 'warn'}`}>
+          <b>{p.name}</b> · <span className="code">{p.code}</span> · {store.age(p)} سنة
+          <div className="small">{store.hasApp(p) ? 'مسجل على التطبيق: النتيجة هتوصله على التطبيق فوراً.' : 'له ملف ولسه ما دخلش التطبيق: هيلاقي النتيجة أول ما يدخل برقم موبايله.'}</div>
+        </div>
+      )}
+      {searched && !p && (
+        <div className="card flat stack">
+          <b>مش مسجل. افتح له ملف:</b>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="الاسم بالكامل" aria-label="الاسم" />
+          <div className="row">
+            <label className="small">تاريخ الميلاد <input type="date" value={birth} onChange={(e) => setBirth(e.target.value)} /></label>
+            <select value={gender} onChange={(e) => setGender(e.target.value as 'male' | 'female')} aria-label="النوع" style={{ width: 'auto' }}>
+              <option value="male">ذكر</option><option value="female">أنثى</option>
+            </select>
+          </div>
+          <p className="small mute" style={{ margin: 0 }}>هيوصله SMS فيه رقمه الطبي ورابط التطبيق.</p>
+          <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={() => guarded(() => setPid(store.registerWalkIn({ phone: q, name, birth, gender }).id), 'اتفتح الملف واتبعتت رسالة للمريض')}>افتح الملف وابعت SMS</button>
+        </div>
+      )}
+      {p && (
+        <>
+          <b>{type === 'lab' ? 'التحاليل المطلوبة' : 'الفحص المطلوب'}</b>
+          <div className="row">
+            {options.map((t) => (
+              <button key={t} className={`btn sm ${tests.includes(t) ? 'primary' : ''}`} onClick={() => setTests(tests.includes(t) ? tests.filter((x) => x !== t) : [...tests, t])}>{t}</button>
+            ))}
+          </div>
+          <button className="btn primary" disabled={!tests.length} onClick={() => { let id = ''; if (guarded(() => { id = store.walkInOrder(p.id, tests).id; })) onOpen(id); }}>افتح الطلب وابدأ</button>
+        </>
+      )}
+      {store.state.sms.length > 0 && (
+        <div className="small mute">آخر رسالة (محاكاة): {store.state.sms[0].text}</div>
+      )}
+    </Modal>
   );
 }

@@ -1,3 +1,4 @@
+import { ProviderAds } from './ads';
 import { useMemo, useState } from 'react';
 import { DURATIONS, FREQUENCIES, LAB_TESTS, RADIOLOGY_TESTS } from './seed';
 import type { Drug, Order, Patient, Prescription, RxItem } from './types';
@@ -16,6 +17,7 @@ export function doctorPages(): Page[] {
     { id: 'rx', label: 'الروشتات', icon: 'rx', render: () => <Prescriptions /> },
     { id: 'orders', label: 'التحاليل والأشعة', icon: 'flask', render: () => <MyOrders /> },
     { id: 'reports', label: 'التقارير', icon: 'chart', render: () => <Reports /> },
+    { id: 'ads', label: 'الإعلانات', icon: 'msg', render: () => <ProviderAds /> },
   ];
 }
 

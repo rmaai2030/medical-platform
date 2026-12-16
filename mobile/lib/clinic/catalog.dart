@@ -56,25 +56,33 @@ void seedDemo(ClinicStore s) {
 
   s.doctors['doc-1'] = const Doctor(
     id: 'doc-1', name: 'د. سامح عبد الرحمن', specialty: 'باطنة', governorate: 'الدقهلية', city: 'المنصورة',
-    clinic: 'عيادة النيل الطبية', address: 'شارع الجمهورية، المنصورة', fee: 300,
+    clinic: 'عيادة النيل الطبية', address: 'شارع الجمهورية، المنصورة', fee: 300, homeFee: 600, phoneFee: 150,
+    bio: 'استشاري الباطنة والسكر. ماجستير الباطنة العامة، 15 سنة خبرة في متابعة الضغط والسكر.',
   );
   s.doctors['doc-2'] = const Doctor(
     id: 'doc-2', name: 'د. هالة فوزي', specialty: 'أطفال وحديثي الولادة', governorate: 'الدقهلية', city: 'المنصورة',
-    clinic: 'عيادة براعم', address: 'شارع الترعة، المنصورة', fee: 250, startHour: 16, endHour: 20,
+    gender: 'female', clinic: 'عيادة براعم', address: 'شارع الترعة، المنصورة', fee: 250, startHour: 16, endHour: 20, phoneFee: 120,
+    bio: 'أخصائي طب الأطفال وحديثي الولادة. متابعة النمو والتطعيمات.',
   );
   s.doctors['doc-3'] = const Doctor(
     id: 'doc-3', name: 'د. كريم الشناوي', specialty: 'قلب وأوعية دموية', governorate: 'الغربية', city: 'طنطا',
     clinic: 'مركز القلب', address: 'شارع البحر، طنطا', fee: 400, slotMinutes: 30, startHour: 18, endHour: 22,
+    bio: 'استشاري القلب والأوعية الدموية. رسم قلب وإيكو بالعيادة.',
   );
   s.doctors['doc-4'] = const Doctor(
     id: 'doc-4', name: 'د. نهى عبد الحميد', specialty: 'جلدية', governorate: 'الدقهلية', city: 'طلخا',
-    clinic: 'عيادة البشرة', address: 'ميدان المحطة، طلخا', fee: 250,
+    gender: 'female', clinic: 'عيادة البشرة', address: 'ميدان المحطة، طلخا', fee: 250, phoneFee: 100,
+    bio: 'أخصائية الأمراض الجلدية والتجميل.',
   );
 
-  s.facilities['ph-1'] = const Facility(id: 'ph-1', name: 'صيدلية الشفاء', type: FacilityType.pharmacy, city: 'المنصورة', address: 'شارع الجيش', phone: '0501111111');
-  s.facilities['ph-2'] = const Facility(id: 'ph-2', name: 'صيدلية الرحمة', type: FacilityType.pharmacy, city: 'طلخا', address: 'شارع المحطة', phone: '0502222222');
-  s.facilities['lab-1'] = const Facility(id: 'lab-1', name: 'معمل النور للتحاليل', type: FacilityType.lab, city: 'المنصورة', address: 'شارع قناة السويس', phone: '0503333333');
-  s.facilities['rad-1'] = const Facility(id: 'rad-1', name: 'مركز الدلتا للأشعة', type: FacilityType.radiology, city: 'المنصورة', address: 'شارع الجلاء', phone: '0504444444');
+  s.facilities['ph-1'] = const Facility(id: 'ph-1', name: 'صيدلية الشفاء', type: FacilityType.pharmacy, city: 'المنصورة', address: 'شارع الجيش', phone: '0501111111',
+      stock: ['Panadol', 'Concor', 'Glucophage', 'محلول']);
+  s.facilities['ph-2'] = const Facility(id: 'ph-2', name: 'صيدلية الرحمة', type: FacilityType.pharmacy, city: 'طلخا', address: 'شارع المحطة', phone: '0502222222',
+      stock: ['Panadol', 'Antinal']);
+  s.facilities['lab-1'] = const Facility(id: 'lab-1', name: 'معمل النور للتحاليل', type: FacilityType.lab, city: 'المنصورة', address: 'شارع قناة السويس', phone: '0503333333',
+      openHour: 8, closeHour: 22, slotMinutes: 15, perSlot: 3, homeCollection: true);
+  s.facilities['rad-1'] = const Facility(id: 'rad-1', name: 'مركز الدلتا للأشعة', type: FacilityType.radiology, city: 'المنصورة', address: 'شارع الجلاء', phone: '0504444444',
+      openHour: 10, closeHour: 22, slotMinutes: 30, perSlot: 1);
 
   final p1 = PatientRec(
     id: 'pat-1', code: s.newPatientCode(), fullName: 'أحمد محمود عبد الله', birthDate: DateTime(1978, 4, 9), gender: 'male',
@@ -86,8 +94,18 @@ void seedDemo(ClinicStore s) {
     id: 'pat-2', code: s.newPatientCode(), fullName: 'منى السيد إبراهيم', birthDate: DateTime(1991, 11, 2), gender: 'female',
     phone: '+201000000002', governorate: 'الدقهلية',
   );
+  // Registered by the lab when he walked in; he has no account yet.
+  final p3 = PatientRec(
+    id: 'pat-3', code: s.newPatientCode(), fullName: 'سعيد عبد العزيز فرج', birthDate: DateTime(1965, 2, 14), gender: 'male',
+    phone: '+201000000003', governorate: 'الدقهلية',
+  );
   s.patients[p1.id] = p1;
   s.patients[p2.id] = p2;
+  s.patients[p3.id] = p3;
+  p1
+    ..bloodType = 'A+'
+    ..emergencyName = 'سلوى (الزوجة)'
+    ..emergencyPhone = '01000000009';
 
   s.accounts.addAll([
     Account(phone: '+201000000001', role: Role.patient, displayName: p1.fullName, patientId: p1.id),
@@ -132,6 +150,37 @@ void seedDemo(ClinicStore s) {
 
   // Two days ago: a chest X-ray requested for Ahmed, waiting at the radiology center.
   s.seedOrder(OrderType.radiology, p1.id, 'rad-1', ['أشعة عادية على الصدر'], now.subtract(const Duration(days: 2)), doctorId: 'doc-1');
+
+  // A past visit by Mona that she can rate, and ratings left by earlier (invented) visits.
+  final done = Appointment(id: s.nextId('apt'), patientId: p2.id, doctorId: 'doc-1', start: yesterday, status: ApptStatus.done);
+  s.appointments.add(done);
+  for (final (doc, stars, text) in [
+    ('doc-1', 5, 'شرح الحالة كويس جداً والانتظار كان قليل'),
+    ('doc-1', 4, 'دكتور ممتاز، العيادة زحمة شوية'),
+    ('doc-2', 5, 'هادية جداً مع الأطفال'),
+    ('doc-3', 4, 'دقيق في الفحص'),
+    ('doc-4', 3, 'كويسة بس التأخير كان كبير'),
+  ]) {
+    s.reviews.add(Review(appointmentId: 'seed-$doc-$stars', patientId: 'seed', doctorId: doc, stars: stars, text: text, at: now.subtract(const Duration(days: 10))));
+  }
+
+  // Ahmed measures his pressure and sugar at home.
+  for (var i = 6; i >= 0; i--) {
+    final at = today.subtract(Duration(days: i)).add(const Duration(hours: 8));
+    s.vitals.add(Vital(patientId: p1.id, kind: VitalKind.bloodPressure, value: 150 - (6 - i) * 3.0, value2: 95 - (6 - i) * 1.5, at: at));
+    s.vitals.add(Vital(patientId: p1.id, kind: VitalKind.sugar, value: 180 - (6 - i) * 7.0, at: at));
+  }
+  s.reminders.add(MedReminder(id: s.nextId('rem'), patientId: p1.id, name: 'Concor 5mg', times: [8], note: 'بعد الفطار'));
+  s.reminders.add(MedReminder(id: s.nextId('rem'), patientId: p1.id, name: 'Glucophage 500mg', times: [9, 21], note: 'مع الأكل'));
+
+  s.ads.addAll([
+    Ad(id: 'ad-1', ownerName: 'معمل النور للتحاليل', facilityId: 'lab-1', governorate: 'الدقهلية', status: AdStatus.approved,
+        title: 'باقة متابعة السكر', body: 'سكر صائم + سكر تراكمي + وظائف كلى، مع إمكانية سحب العينة من البيت. السعر يُدفع في المعمل.'),
+    Ad(id: 'ad-2', ownerName: 'مركز الدلتا للأشعة', facilityId: 'rad-1', governorate: 'الدقهلية', status: AdStatus.approved,
+        title: 'مواعيد مسائية للأشعة', body: 'المركز يستقبل حتى العاشرة مساءً طوال الأسبوع ما عدا الجمعة.'),
+    Ad(id: 'ad-3', ownerName: 'صيدلية الرحمة', facilityId: 'ph-2', governorate: 'الدقهلية',
+        title: 'توصيل مجاني داخل طلخا', body: 'ابعت روشتتك من التطبيق والتوصيل علينا.'),
+  ]);
 
   // Today: two patients booked with Dr. Sameh, so the doctor can start a visit at once.
   s.appointments.addAll([

@@ -68,7 +68,7 @@ export function seedState(now = Date.now(), code: (prefix: string) => string): S
   const at = (days: number, hour = 0, minute = 0) => today + days * DAY + hour * 3_600_000 + minute * 60_000;
 
   const s: State = {
-    version: 3,
+    version: 4,
     seq: 100,
     accounts: [
       { id: 'acc-doc1', phone: '+201000000010', role: 'doctor', name: 'د. سامح عبد الرحمن', doctorId: 'doc-1' },
@@ -115,6 +115,7 @@ export function seedState(now = Date.now(), code: (prefix: string) => string): S
       { id: 'rad-1', name: 'مركز الدلتا للأشعة', type: 'radiology', governorate: 'الدقهلية', city: 'المنصورة', address: 'شارع الجلاء' },
     ],
     appointments: [
+      { id: 'apt-0', patientId: 'pat-1', doctorId: 'doc-1', start: at(-21, 18, 0), status: 'done' },
       { id: 'apt-1', patientId: 'pat-3', doctorId: 'doc-1', start: at(0, 17, 0), status: 'done' },
       { id: 'apt-2', patientId: 'pat-1', doctorId: 'doc-1', start: at(0, 17, 20), status: 'arrived' },
       { id: 'apt-3', patientId: 'pat-2', doctorId: 'doc-1', start: at(0, 17, 40), status: 'booked' },
@@ -155,6 +156,18 @@ export function seedState(now = Date.now(), code: (prefix: string) => string): S
       { id: 'cmp-2', from: 'د. هالة فوزي', about: 'التطبيق', text: 'محتاجة أقدر أكتب الجرعة بالمللي حسب وزن الطفل.', at: at(-3, 21), status: 'in_progress' },
     ],
     audit: [],
+    ads: [
+      { id: 'ad-1', owner: 'acc-lab1', ownerName: 'معمل النور للتحاليل', title: 'باقة متابعة السكر', body: 'سكر صائم + سكر تراكمي + وظائف كلى، مع سحب العينة من البيت.', governorate: 'الدقهلية', status: 'approved', submittedAt: at(-6, 12) },
+      { id: 'ad-2', owner: 'acc-rad1', ownerName: 'مركز الدلتا للأشعة', title: 'مواعيد مسائية للأشعة', body: 'نستقبل حتى العاشرة مساءً طوال الأسبوع ما عدا الجمعة.', governorate: 'الدقهلية', status: 'approved', submittedAt: at(-4, 12) },
+      { id: 'ad-3', owner: 'acc-ph1', ownerName: 'صيدلية الشفاء', title: 'توصيل مجاني داخل المنصورة', body: 'ابعت روشتتك من التطبيق والتوصيل علينا للطلبات فوق 200 جنيه.', governorate: 'الدقهلية', status: 'pending', submittedAt: at(-1, 15) },
+    ],
+    reviews: [
+      { id: 'rv-1', appointmentId: 'seed-1', doctorId: 'doc-1', stars: 5, text: 'شرح الحالة كويس جداً والانتظار كان قليل', at: at(-10) },
+      { id: 'rv-2', appointmentId: 'seed-2', doctorId: 'doc-1', stars: 4, text: 'دكتور ممتاز، العيادة زحمة شوية', at: at(-8) },
+      { id: 'rv-3', appointmentId: 'seed-3', doctorId: 'doc-2', stars: 5, text: 'هادية جداً مع الأطفال', at: at(-5) },
+      { id: 'rv-4', appointmentId: 'seed-4', doctorId: 'doc-3', stars: 4, text: 'دقيق في الفحص', at: at(-3) },
+    ],
+    sms: [],
   };
 
   // History: Ahmed's visit three weeks ago, its dispensed prescription and completed labs.

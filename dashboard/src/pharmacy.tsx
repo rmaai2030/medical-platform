@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ProviderAds } from './ads';
 import { DRUGS } from './seed';
 import type { DispenseAction, Prescription } from './types';
 import type { Page } from './App';
@@ -10,6 +11,7 @@ export function pharmacyPages(): Page[] {
     { id: 'history', label: 'سجل الروشتات', icon: 'list', render: () => <History /> },
     { id: 'stock', label: 'المخزون والتوافر', icon: 'box', render: () => <Stock /> },
     { id: 'reports', label: 'التقارير', icon: 'chart', render: () => <Reports /> },
+    { id: 'ads', label: 'الإعلانات', icon: 'msg', render: () => <ProviderAds /> },
   ];
 }
 

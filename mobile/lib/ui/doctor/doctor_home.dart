@@ -43,14 +43,16 @@ class DoctorHome extends StatelessWidget {
                 key: Key('appt-${a.id}'),
                 leading: CircleAvatar(child: Text(fmtTime(a.start).split(' ').first, style: const TextStyle(fontSize: 12))),
                 title: Text(store.patient(a.patientId).fullName),
-                subtitle: Text('${store.patient(a.patientId).age} سنة · ${fmtTime(a.start)}'),
+                subtitle: Text('${store.patient(a.patientId).age} سنة · ${fmtTime(a.start)}${a.type == VisitType.clinic ? '' : ' · ${a.type.label}'}'),
                 trailing: a.status == ApptStatus.done ? const StatusChip('تم الكشف', tone: Tone.good) : const StatusChip('في الانتظار', tone: Tone.info),
                 onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
                   builder: (_) => VisitScreen(patientId: a.patientId, appointmentId: a.status == ApptStatus.booked ? a.id : null),
                 )),
               ),
             ),
-          SectionTitle('مواعيد قادمة'),
+          ..._refills(context, doctorId),
+          _RatingCard(doctorId: doctorId),
+          const SectionTitle('مواعيد قادمة'),
           ..._upcoming(context, doctorId),
           const SectionTitle('آخر الروشتات'),
           if (issued.isEmpty) const EmptyNote('لم تكتب روشتات بعد.'),
@@ -70,6 +72,42 @@ class DoctorHome extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  List<Widget> _refills(BuildContext context, String doctorId) {
+    final store = ClinicScope.of(context);
+    final list = store.refillsForDoctor(doctorId);
+    if (list.isEmpty) return const [];
+    return [
+      SectionTitle('طلبات تجديد روشتات (${list.length})'),
+      for (final r in list)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(store.patient(r.patientId).fullName, style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text(store.prescriptionById(r.rxId)!.items.map((i) => '${i.name} ${i.dose} ${i.frequency}').join('\n')),
+                OverflowBar(
+                  alignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: () => runGuarded(context, () => store.decideRefill(r.id, doctorId, false), success: 'اتبعت للمريض إنه يحجز متابعة'),
+                      child: const Text('محتاج كشف'),
+                    ),
+                    FilledButton(
+                      key: Key('approve-${r.id}'),
+                      onPressed: () => runGuarded(context, () => store.decideRefill(r.id, doctorId, true), success: 'اتجددت الروشتة'),
+                      child: const Text('جدّد'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+    ];
   }
 
   List<Widget> _upcoming(BuildContext context, String doctorId) {
@@ -113,6 +151,26 @@ class _Stat extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _RatingCard extends StatelessWidget {
+  const _RatingCard({required this.doctorId});
+  final String doctorId;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ClinicScope.of(context);
+    final r = store.ratingOf(doctorId);
+    if (r.count == 0) return const SizedBox.shrink();
+    final last = store.reviewsOf(doctorId).first;
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.star_rounded, color: Color(0xFFE0A100)),
+        title: Text('تقييمك ${r.avg.toStringAsFixed(1)} من 5 (${r.count} تقييم)'),
+        subtitle: Text('آخر رأي: ${last.text.isEmpty ? 'بدون تعليق' : last.text}'),
       ),
     );
   }
