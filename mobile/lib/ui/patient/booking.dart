@@ -140,6 +140,7 @@ class _FindDoctorScreenState extends State<FindDoctorScreen> {
                 child: DropdownButtonFormField<String?>(
                   initialValue: _city,
                   key: ValueKey('city-$_city'),
+                  isExpanded: true,
                   decoration: const InputDecoration(labelText: 'المدينة', isDense: true),
                   items: [
                     const DropdownMenuItem(value: null, child: Text('كل المدن')),
@@ -153,6 +154,7 @@ class _FindDoctorScreenState extends State<FindDoctorScreen> {
                 child: DropdownButtonFormField<String>(
                   initialValue: _sort,
                   key: ValueKey('sort-$_sort'),
+                  isExpanded: true,
                   decoration: const InputDecoration(labelText: 'الترتيب', isDense: true),
                   items: const [
                     DropdownMenuItem(value: 'rating', child: Text('الأعلى تقييماً')),
