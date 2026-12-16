@@ -265,4 +265,23 @@ void main() {
       expect(lab.packages.first.tests.every(lab.prices.containsKey), isTrue);
     });
   });
+
+  group('booking labs and radiology from the booking screen', () {
+    test('the sentence picks a lab or a scan, not a doctor', () {
+      final a = s.understand('تحليل سكر من البيت');
+      expect(a.service, OrderType.lab);
+      expect(a.type, VisitType.home);
+      expect(s.understand('سونار في طنطا').service, OrderType.radiology);
+      expect(s.understand('سونار في طنطا').city, 'طنطا');
+      expect(s.understand('دكتور باطنة').service, isNull);
+    });
+
+    test('several labs and centers, each with a next free slot', () {
+      expect(s.facilitiesOf(FacilityType.lab).length, greaterThan(1));
+      expect(s.facilitiesOf(FacilityType.radiology).length, greaterThan(1));
+      for (final f in [...s.facilitiesOf(FacilityType.lab), ...s.facilitiesOf(FacilityType.radiology)]) {
+        expect(s.facilityNextFree(f.id), isNotNull);
+      }
+    });
+  });
 }

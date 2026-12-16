@@ -87,6 +87,13 @@ void seedDemo(ClinicStore s) {
         LabPackage(name: 'باقة متابعة السكر', tests: ['سكر صائم', 'سكر تراكمي HbA1c', 'وظائف كلى'], price: 380),
         LabPackage(name: 'الفحص الشامل', tests: ['صورة دم كاملة CBC', 'سكر صائم', 'وظائف كلى', 'وظائف كبد', 'دهون ثلاثية وكوليسترول'], price: 700),
       ]);
+  s.facilities['lab-2'] = const Facility(id: 'lab-2', name: 'معمل الحياة للتحاليل', type: FacilityType.lab, city: 'طلخا', address: 'ميدان المحطة', phone: '0505555555',
+      openHour: 9, closeHour: 21, slotMinutes: 20, perSlot: 2,
+      prices: {'صورة دم كاملة CBC': 100, 'سكر صائم': 35, 'سكر تراكمي HbA1c': 170, 'وظائف كلى': 200, 'وظائف كبد': 230,
+        'دهون ثلاثية وكوليسترول': 190, 'تحليل بول كامل': 50, 'هرمون الغدة الدرقية TSH': 210, 'فيتامين د': 420});
+  s.facilities['rad-2'] = const Facility(id: 'rad-2', name: 'مركز النيل للأشعة', type: FacilityType.radiology, city: 'طنطا', address: 'شارع الجيش', phone: '0506666666',
+      openHour: 9, closeHour: 21, slotMinutes: 20, perSlot: 1,
+      prices: {'أشعة عادية على الصدر': 140, 'سونار على البطن والحوض': 280, 'أشعة مقطعية على المخ': 950, 'رنين مغناطيسي على الركبة': 1400, 'إيكو على القلب': 450});
   s.facilities['rad-1'] = const Facility(id: 'rad-1', name: 'مركز الدلتا للأشعة', type: FacilityType.radiology, city: 'المنصورة', address: 'شارع الجلاء', phone: '0504444444',
       openHour: 10, closeHour: 22, slotMinutes: 30, perSlot: 1,
       prices: {'أشعة عادية على الصدر': 150, 'سونار على البطن والحوض': 300, 'أشعة مقطعية على المخ': 900, 'رنين مغناطيسي على الركبة': 1500, 'إيكو على القلب': 500});

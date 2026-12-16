@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../clinic/models.dart';
 import '../kit.dart';
 import 'more.dart';
+import 'service_booking.dart';
 
 class FindDoctorScreen extends StatefulWidget {
   const FindDoctorScreen({super.key, this.initialQuery});
@@ -19,6 +20,9 @@ class _FindDoctorScreenState extends State<FindDoctorScreen> {
   String? _city;
   String _sort = 'rating';
   bool _favOnly = false;
+
+  /// null: doctors; otherwise labs or radiology centers.
+  OrderType? _service;
 
   @override
   void initState() {
@@ -39,6 +43,7 @@ class _FindDoctorScreenState extends State<FindDoctorScreen> {
     final i = ClinicScope.of(context).understand(_q.text);
     setState(() {
       _intent = i;
+      _service = i.service;
       _specialty = i.specialty;
       _city = i.city;
       _sort = i.sort;
@@ -64,6 +69,17 @@ class _FindDoctorScreenState extends State<FindDoctorScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          SegmentedButton<int>(
+            key: const Key('book-kind'),
+            segments: const [
+              ButtonSegment(value: 0, label: Text('دكاترة'), icon: Icon(Icons.medical_services_outlined)),
+              ButtonSegment(value: 1, label: Text('تحاليل'), icon: Icon(Icons.science_outlined)),
+              ButtonSegment(value: 2, label: Text('أشعة'), icon: Icon(Icons.monitor_heart_outlined)),
+            ],
+            selected: {_service == null ? 0 : (_service == OrderType.lab ? 1 : 2)},
+            onSelectionChanged: (v) => setState(() => _service = switch (v.first) { 1 => OrderType.lab, 2 => OrderType.radiology, _ => null }),
+          ),
+          const SizedBox(height: 12),
           TextField(
             key: const Key('smart-search'),
             controller: _q,
@@ -80,7 +96,7 @@ class _FindDoctorScreenState extends State<FindDoctorScreen> {
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final ex in const ['دكتور باطنة أقرب موعد', 'ابني عنده سخونية', 'دكتورة جلدية أرخص سعر', 'كشف منزلي في المنصورة'])
+              for (final ex in const ['دكتور باطنة أقرب موعد', 'ابني عنده سخونية', 'تحليل سكر من البيت', 'سونار في طنطا'])
                 ActionChip(
                   label: Text(ex, style: const TextStyle(fontSize: 12)),
                   onPressed: () {
@@ -103,14 +119,32 @@ class _FindDoctorScreenState extends State<FindDoctorScreen> {
                     Text('فهمت إنك عايز:', style: theme.textTheme.titleSmall),
                     const SizedBox(height: 4),
                     Wrap(spacing: 6, runSpacing: 6, children: [for (final u in _intent!.understood) StatusChip(u, tone: Tone.info)]),
-                    if (_intent!.specialty == null)
+                    if (_intent!.specialty == null && _intent!.service == null)
                       const Padding(padding: EdgeInsets.only(top: 6), child: Text('ما عرفتش التخصص. اختاره من تحت.')),
                     if (_intent!.fromSymptom)
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
                         child: Text('ده اقتراح للتخصص المناسب بناءً على كلامك، مش تشخيص. الطبيب هو اللي يحدد.', style: theme.textTheme.bodySmall),
                       ),
-                    if (doctors.isNotEmpty && store.nextFree(doctors.first.id, now) != null && _intent!.type == VisitType.clinic) ...[
+                    if (_intent!.service != null) ...[
+                      const SizedBox(height: 8),
+                      Builder(builder: (context) {
+                        final svc = _intent!.service!;
+                        final all = store.facilitiesOf(svc == OrderType.lab ? FacilityType.lab : FacilityType.radiology);
+                        final home = _intent!.type == VisitType.home && svc == OrderType.lab;
+                        final pick = all.where((f) => (_intent!.city == null || f.city == _intent!.city) && (!home || f.homeCollection)).toList();
+                        if (pick.isEmpty) return const Text('مفيش مكان بالمواصفات دي. شوف القائمة تحت.');
+                        return FilledButton.icon(
+                          key: const Key('book-best-center'),
+                          icon: const Icon(Icons.bolt),
+                          label: Text('احجز في ${pick.first.name}${home ? ' (سحب من البيت)' : ''}'),
+                          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                            builder: (_) => BookFacilityScreen(initialType: svc, initialFacilityId: pick.first.id, initialHome: home),
+                          )),
+                        );
+                      }),
+                    ],
+                    if (_intent!.service == null && doctors.isNotEmpty && store.nextFree(doctors.first.id, now) != null && _intent!.type == VisitType.clinic) ...[
                       const SizedBox(height: 8),
                       FilledButton.icon(
                         key: const Key('book-best'),
@@ -126,6 +160,8 @@ class _FindDoctorScreenState extends State<FindDoctorScreen> {
               ),
             ),
           ],
+          if (_service != null) ..._facilities(context, _service!),
+          if (_service == null) ...[
           const SectionTitle('التخصص'),
           Wrap(
             spacing: 8,
@@ -179,12 +215,71 @@ class _FindDoctorScreenState extends State<FindDoctorScreen> {
           const SizedBox(height: 12),
           if (doctors.isEmpty) const EmptyNote('مفيش دكاترة بالمواصفات دي. جرّب تشيل فلتر.'),
           for (final d in doctors) _DoctorCard(doctor: d),
+          ],
           const SizedBox(height: 8),
           Text('الأطباء والعيادات هنا وهمية للتجربة.', style: theme.textTheme.bodySmall),
         ],
       ),
     );
   }
+}
+
+/// Labs or radiology centers, as the patient chooses one to book.
+List<Widget> _facilities(BuildContext context, OrderType type) {
+  final store = ClinicScope.of(context);
+  final list = store.facilitiesOf(type == OrderType.lab ? FacilityType.lab : FacilityType.radiology);
+  return [
+    SectionTitle(type == OrderType.lab ? 'معامل التحاليل' : 'مراكز الأشعة'),
+    if (type == OrderType.lab)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text('معاك طلب تحاليل من الدكتور؟ هتلاقيه في «التحاليل والأشعة» وتقدر تحجزله موعد من هناك.', style: Theme.of(context).textTheme.bodySmall),
+      ),
+    for (final f in list)
+      Builder(builder: (context) {
+        final next = store.facilityNextFree(f.id);
+        final from = f.prices.isEmpty ? null : f.prices.values.reduce((a, b) => a < b ? a : b);
+        return Card(
+          child: InkWell(
+            key: Key('center-${f.id}'),
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => BookFacilityScreen(initialType: type, initialFacilityId: f.id),
+            )),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CircleAvatar(radius: 24, child: Icon(type == OrderType.lab ? Icons.science_outlined : Icons.monitor_heart_outlined)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(f.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                        Text('${f.city} · ${f.address}', style: const TextStyle(fontSize: 13)),
+                        Text('من ${fmtTime(DateTime(2000, 1, 1, f.openHour))} لـ ${fmtTime(DateTime(2000, 1, 1, f.closeHour))}${from == null ? '' : ' · الأسعار من $from ج'}',
+                            style: const TextStyle(fontSize: 13)),
+                        const SizedBox(height: 4),
+                        Wrap(spacing: 6, runSpacing: 4, children: [
+                          if (next != null) StatusChip('أقرب موعد ${fmtDayTime(next)}', tone: Tone.good),
+                          if (f.homeCollection) const StatusChip('سحب من البيت'),
+                          if (f.packages.isNotEmpty) StatusChip('${f.packages.length} باقات'),
+                        ]),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.chevron_left),
+                ],
+              ),
+            ),
+          ),
+        );
+      }),
+    const SizedBox(height: 8),
+    Text('الدفع في المكان، والتطبيق لا يأخذ أي فلوس.', style: Theme.of(context).textTheme.bodySmall),
+  ];
 }
 
 class _DoctorCard extends StatelessWidget {

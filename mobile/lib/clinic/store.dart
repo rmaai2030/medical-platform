@@ -258,7 +258,17 @@ class ClinicStore extends ChangeNotifier {
     String? gender;
     if (RegExp('دكتورة|دكتوره|طبيبة').hasMatch(t)) gender = 'female';
     if (gender != null) got.add('طبيبة');
-    return SearchIntent(specialty: specialty, city: city, type: type, sort: sort, gender: gender, fromSymptom: fromSymptom, understood: got);
+    OrderType? service;
+    if (RegExp('أشعة|اشعة|اشعه|سونار|رنين|مقطعية|مقطعيه|إيكو|ايكو').hasMatch(t)) service = OrderType.radiology;
+    if (RegExp('تحليل|تحاليل|معمل|عينة|عينه').hasMatch(t)) service = OrderType.lab;
+    if (service != null) {
+      got
+        ..clear()
+        ..add(service == OrderType.lab ? 'تحاليل' : 'أشعة');
+      if (city != null) got.add('المدينة: $city');
+      if (type == VisitType.home && service == OrderType.lab) got.add('سحب من البيت');
+    }
+    return SearchIntent(specialty: specialty, city: city, type: type, sort: sort, gender: gender, fromSymptom: fromSymptom, understood: got)..service = service;
   }
 
   List<Doctor> searchByIntent(SearchIntent i) => searchDoctors(specialty: i.specialty, city: i.city, sort: i.sort)
@@ -943,6 +953,18 @@ class ClinicStore extends ChangeNotifier {
       t = t.add(Duration(minutes: f.slotMinutes));
     }
     return out;
+  }
+
+  /// The first slot a patient can still book at this lab or center.
+  DateTime? facilityNextFree(String facilityId) {
+    final now = DateTime.now();
+    for (var i = 0; i < 14; i++) {
+      final day = DateTime(now.year, now.month, now.day + i);
+      for (final s in facilitySlots(facilityId, day)) {
+        if (s.free) return s.at;
+      }
+    }
+    return null;
   }
 
   /// The patient books a test or a scan at a time, at the branch or (labs) at home.

@@ -177,4 +177,15 @@ void main() {
     expect(find.text('التخصص: باطنة'), findsOneWidget);
     await _close(tester);
   });
+
+  testWidgets('the booking screen lists labs and radiology centers', (tester) async {
+    await _startApp(tester);
+    await _loginAs(tester, '+201000000002');
+    await _tap(tester, find.byKey(const Key('tile-book')));
+    await _tap(tester, find.text('تحاليل'));
+    expect(find.byKey(const Key('center-lab-1')), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('center-lab-1')));
+    expect(find.text('احجز تحليل أو أشعة'), findsOneWidget);
+    await _close(tester);
+  });
 }

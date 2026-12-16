@@ -170,7 +170,7 @@ class _Services extends StatelessWidget {
           ),
         ],
         const SectionTitle('الخدمات'),
-        _Tile(key: const Key('tile-book'), icon: Icons.calendar_month_outlined, title: 'حجز موعد مع طبيب', onTap: () => open(const FindDoctorScreen())),
+        _Tile(key: const Key('tile-book'), icon: Icons.calendar_month_outlined, title: 'احجز: دكتور أو تحليل أو أشعة', onTap: () => open(const FindDoctorScreen())),
         _Tile(icon: Icons.event_note_outlined, title: 'مواعيدي', badge: upcoming.isEmpty ? null : '${upcoming.length}', onTap: () => open(const MyAppointmentsScreen())),
         _Tile(
           key: const Key('tile-rx'),

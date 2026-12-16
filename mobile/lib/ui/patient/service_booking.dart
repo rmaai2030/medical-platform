@@ -8,9 +8,11 @@ import '../kit.dart';
 /// labs that offer it) a sample taken at home. With [orderId], a doctor's
 /// order that has no time yet gets one.
 class BookFacilityScreen extends StatefulWidget {
-  const BookFacilityScreen({super.key, this.orderId, this.initialType = OrderType.lab});
+  const BookFacilityScreen({super.key, this.orderId, this.initialType = OrderType.lab, this.initialFacilityId, this.initialHome = false});
   final String? orderId;
   final OrderType initialType;
+  final String? initialFacilityId;
+  final bool initialHome;
 
   @override
   State<BookFacilityScreen> createState() => _BookFacilityScreenState();
@@ -19,10 +21,10 @@ class BookFacilityScreen extends StatefulWidget {
 class _BookFacilityScreenState extends State<BookFacilityScreen> {
   late OrderType _type = widget.initialType;
   final _tests = <String>{};
-  String? _facilityId;
+  late String? _facilityId = widget.initialFacilityId;
   DateTime? _day;
   DateTime? _slot;
-  bool _home = false;
+  late bool _home = widget.initialHome;
   final _address = TextEditingController();
 
   @override
